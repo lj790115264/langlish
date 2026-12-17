@@ -42,7 +42,6 @@
     "another",
     "answer",
     "any",
-    "anything",
     "appear",
     "apple",
     "are",
@@ -53,7 +52,6 @@
     "arrived",
     "art",
     "as",
-    "ask",
     "at",
     "ate",
     "away",
@@ -464,7 +462,6 @@
     "interesting",
     "into",
     "iron",
-    "is",
     "island",
     "isn't",
     "it's",
@@ -475,7 +472,6 @@
     "joined",
     "jump",
     "jumped",
-    "just",
     "keep",
     "kept",
     "key",
@@ -539,12 +535,10 @@
     "map",
     "march",
     "mark",
-    "match",
     "material",
     "matter",
     "may",
     "maybe",
-    "me",
     "means",
     "measure",
     "meat",
@@ -616,7 +610,6 @@
     "oh",
     "oil",
     "old",
-    "on",
     "once",
     "one",
     "only",
@@ -837,7 +830,6 @@
     "stand",
     "stars",
     "start",
-    "state",
     "statement",
     "stay",
     "steel",
@@ -1039,5 +1031,7 @@
     "your",
     "yourself"
   ],
-  "phrases": []
+  "phrases": [
+    "look forward to"
+  ]
 }
