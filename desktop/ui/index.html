@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Langlish · 词库标注</title>
+<!--
+  Langlish 词库标注 —— Tauri 桌面端
+  - 词库文件路径由 Rust 端管理（%APPDATA%/langlish-annotator/config.json 记忆），
+    「选择词库文件」弹原生对话框，选一次永久记住，无浏览器每次会话授权
+  - 点击标注经防抖后由 Rust 命令原子写回 vocabulary.json
+  - ?demo=1 演示模式：内存词库，不读写磁盘（自动化测试用）
+-->
+<style>
+  :root{
+    --ink:#1f2328; --muted:#6b7280; --line:#e5e7eb; --bg:#f6f7f8; --card:#ffffff;
+    --green:#15803d; --green-bg:#ecfdf5; --amber:#d97706; --red:#dc2626; --blue:#2563eb;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+       color:var(--ink);background:var(--bg);display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;
+         background:var(--card);border-bottom:1px solid var(--line)}
+  header h1{font-size:16px;margin:0 6px 0 0}
+  header .status{font-size:12px;color:var(--muted)}
+  header .status.ok{color:var(--green)}
+  #saveStatus{font-size:12px;color:var(--muted);min-width:120px}
+  #saveStatus.ok{color:var(--green)} #saveStatus.dirty{color:var(--amber)}
+  button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 10px;
+         font-size:13px;cursor:pointer;color:var(--ink)}
+  button:hover{border-color:#c7cdd6;background:#f9fafb}
+  button:disabled{opacity:.45;cursor:default}
+  button.danger{color:var(--red);border-color:#fecaca}
+  #demoBanner{width:100%;text-align:center;font-size:12px;background:#fffbeb;color:#92400e;padding:3px}
+  main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;
+       padding:14px;overflow:hidden;min-height:0}
+  @media (max-width:880px){ main{grid-template-columns:1fr;overflow:auto} }
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;
+        display:flex;flex-direction:column;overflow:hidden;min-height:0}
+  #pasteZone{margin:20px;text-align:center;color:#9ca3af;font-size:14px;line-height:1.9;
+             cursor:text;border:1.5px dashed #d5d9e0;border-radius:10px;padding:34px 18px}
+  #pasteZone b{color:#6b7280}
+  #tokens{flex:1;overflow:auto;padding:16px 18px;font-size:17px;line-height:2.1;
+          white-space:pre-wrap;word-break:break-word;min-height:120px}
+  .tok{cursor:pointer;border-radius:4px;padding:1px 2px}
+  .tok:hover{background:#fef3c7}
+  .tok.known{color:var(--green);background:var(--green-bg);font-weight:600}
+  .tok.known.added{box-shadow:inset 0 -2px 0 var(--amber)}
+  .tok.unk{color:var(--ink)}
+  .tok.phrase{text-decoration:underline dotted #0ea5e9;text-underline-offset:3px}
+  #annoBar{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);
+           padding:8px 12px;font-size:12px;color:var(--muted)}
+  #panel{padding:12px;display:flex;flex-direction:column;gap:8px}
+  #panel h2{font-size:14px;margin:0;color:var(--ink)}
+  #panel .row{display:flex;gap:6px;flex-wrap:wrap}
+  input[type=text]{border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:13px;flex:1;min-width:0}
+  input[type=text]:focus{outline:2px solid #dbeafe;border-color:var(--blue)}
+  #vocabList{flex:1;overflow:auto;border:1px solid var(--line);border-radius:8px;min-height:120px}
+  #vocabList .w{display:flex;justify-content:space-between;align-items:center;
+                padding:4px 8px;border-bottom:1px solid #f1f3f5;font-size:13px}
+  #vocabList .w:hover{background:#f9fafb}
+  #vocabList .w .x{border:none;background:none;color:#c0c6cf;font-size:15px;padding:0 4px}
+  #vocabList .w .x:hover{color:var(--red)}
+  #panel .tip{font-size:11.5px;color:var(--muted);line-height:1.6;margin:0}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;
+         font-size:13px;padding:8px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .25s}
+  #toast.show{opacity:.95}
+</style>
+</head>
+<body>
+<header>
+  <h1>Langlish · 词库标注</h1>
+  <span id="fileStatus" class="status">正在连接词库…</span>
+  <button id="btnPick">选择词库文件…</button>
+  <button id="btnUndo" disabled>撤销</button>
+  <span id="saveStatus"></span>
+</header>
+<div id="demoBanner" hidden>演示模式（?demo=1）：使用内存词库，不读写磁盘文件。</div>
+<main>
+  <section class="card" id="annoCard">
+    <div id="pasteZone">把 AI 回复（或任意文本）<b>粘贴</b>到这里<br>
+      英文单词会变成可点击 · 绿色 = 认识 · 点一下即可标注 / 取消标注 · Ctrl+Z 撤销</div>
+    <div id="tokens" hidden></div>
+    <div id="annoBar">
+      <button id="btnClear">清空文本</button>
+      <span id="annoCount"></span>
+    </div>
+  </section>
+  <aside class="card" id="panel">
+    <h2>我的词库（<span id="vocabCount">0</span> 词 · <span id="phraseCount">0</span> 短语）</h2>
+    <div class="row"><input type="text" id="addWord" placeholder="输入单词后回车…" maxlength="40"><button id="btnAdd">添加</button></div>
+    <input type="text" id="search" placeholder="在词库中搜索…">
+    <div id="vocabList"></div>
+    <div class="row">
+      <button id="btnImport">导入词表</button>
+      <button id="btnExport">导出词库</button>
+      <button id="btnWipe" class="danger">清空词库</button>
+    </div>
+    <p class="tip">词库保存在 vocabulary.json（桌面版自动写盘，words + phrases 双数组）；langlish skill 读取同一文件生成「中英混合」回复。
+       种子词表：美国小学分级标准（Dolch 220 + 名词 + Fry 1000）。输入含空格即按短语入库。</p>
+  </aside>
+</main>
+<div id="toast"></div>
+
+<script>
+'use strict';
+/*__CORE_START__ — 纯函数区：不接触 DOM，供 tools/test_core.mjs 提取测试 */
+function normalizeWord(s){
+  let t = String(s).trim().toLowerCase();
+  t = t.replace(/\u2019/g, "'");                       // 弯引号 → 直引号
+  t = t.replace(/^[^a-z]+|[^a-z'-]+$/g, "");           // 去首尾杂质（保留词中 ' 和 -）
+  return t;
+}
+// 短语归一化：小写、非词元字符折叠为空格。合法短语 = 至少两个词元（各词元允许 ' 和 -）
+function normalizePhrase(s){
+  let t = String(s).trim().toLowerCase().replace(/\u2019/g, "'");
+  t = t.replace(/[^a-z' -]+/g, " ").replace(/\s+/g, " ").trim();
+  return t;
+}
+function isValidPhrase(t){
+  if (!t.includes(" ")) return false;
+  return t.split(" ").every(w => /^[a-z][a-z'-]*$/.test(w));
+}
+// 在 token 序列里做短语匹配：相邻词元之间必须是单个空格（无标点/换行），精确匹配
+// （短语屈折变体由 skill 端语义判断兜底）。返回 {covered: Map(token下标→短语), hit: Set(短语)}
+function matchPhrases(tokens, phraseSet){
+  const covered = new Map(), hit = new Set();
+  if (!phraseSet || !phraseSet.size) return {covered, hit};
+  const MAX_WORDS = 6;
+  for (let i = 0; i < tokens.length; i++){
+    if (tokens[i].type !== "word") continue;
+    let key = normalizeWord(tokens[i].text);
+    for (let j = i + 2; j < tokens.length && (j - i) / 2 + 1 <= MAX_WORDS; j += 2){
+      const gap = tokens[j - 1];
+      if (gap.type !== "raw" || gap.text !== " ") break;
+      if (tokens[j].type !== "word") break;
+      key += " " + normalizeWord(tokens[j].text);
+      if (phraseSet.has(key) && !covered.has(j)){
+        hit.add(key);
+        for (let k = i; k <= j; k++) if (!covered.has(k)) covered.set(k, key);
+      }
+    }
+  }
+  return {covered, hit};
+}
+// 为「显示匹配」生成候选形式：原形、所有格、缩略、连字符拆分、以及朴素屈折还原。
+// 只用于查找（命中才高亮），绝不用于写入词库。
+function displayCandidates(raw){
+  const t = normalizeWord(raw);
+  const out = new Set([t]);
+  const ap = t.indexOf("'");
+  if (ap > 0){
+    out.add(t.slice(0, ap));                            // don't → don
+    if (/'s$/.test(t)) out.add(t.slice(0, -2));         // dog's → dog
+  }
+  if (t.includes("-")) t.split("-").forEach(p => { if (p) out.add(p); }); // well-known → well/known
+  const bases = [...out];
+  const extra = [];
+  for (const b of bases){
+    if (/ies$/.test(b)){ extra.push(b.slice(0,-3)+"y", b.slice(0,-1)); }  // movies → movie/movy
+    if (/(?:sh|ch|ss|x|z)es$/.test(b)) extra.push(b.slice(0,-2));        // boxes → box
+    if (/[^s]s$/.test(b) && b.length > 4) extra.push(b.slice(0,-1));     // databases → database
+    if (/ed$/.test(b) && b.length > 5){                                  // needed → need / stopped → stop
+      const w1 = b.slice(0,-2); extra.push(w1, b.slice(0,-1));
+      if (/(.)\1$/.test(w1)) extra.push(w1.slice(0,-1));
+    }
+    if (/ing$/.test(b) && b.length > 6){                                 // running → run
+      const w1 = b.slice(0,-3); extra.push(w1);
+      if (/(.)\1$/.test(w1)) extra.push(w1.slice(0,-1));
+    }
+  }
+  extra.forEach(x => { if (x) out.add(x); });
+  return [...out];
+}
+function isKnownWord(raw, vocabSet){
+  return displayCandidates(raw).some(k => vocabSet.has(k));
+}
+// 把文本切成 {type:'word'|'raw', text} 序列；英文词（可含 ' ’ -）单独成 token
+function tokenizeText(text){
+  const out = [];
+  const re = /[A-Za-z][A-Za-z'\u2019-]*/g;
+  let last = 0, m;
+  while ((m = re.exec(text))){
+    if (m.index > last) out.push({type:"raw", text: text.slice(last, m.index)});
+    out.push({type:"word", text: m[0].replace(/\u2019/g, "'")});
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({type:"raw", text: text.slice(last)});
+  return out;
+}
+// 合并导入的词表：去重、清洗、跳过非法项；返回实际新增数
+function mergeWordList(vocabSet, list){
+  let added = 0;
+  for (const w of list){
+    const k = normalizeWord(w);
+    if (/^[a-z][a-z'-]*$/.test(k) && !vocabSet.has(k)){ vocabSet.add(k); added++; }
+  }
+  return added;
+}
+// 合并导入的短语：归一化、去重、跳过非法（单个词应进 words）；返回实际新增数
+function mergePhraseList(phraseSet, list){
+  let added = 0;
+  for (const p of list){
+    const k = normalizePhrase(p);
+    if (isValidPhrase(k) && !phraseSet.has(k)){ phraseSet.add(k); added++; }
+  }
+  return added;
+}
+function serializeVocab(vocabSet, phraseSet){
+  // 写盘前归一化：全部小写、去重、剔除非法项，保证文件永远干净
+  const words = [...new Set([...vocabSet].map(normalizeWord))]
+    .filter(w => /^[a-z][a-z'-]*$/.test(w)).sort();
+  const phrases = [...new Set([...(phraseSet || [])].map(normalizePhrase))]
+    .filter(isValidPhrase).sort();
+  return JSON.stringify({version: 1, words, phrases}, null, 2) + "\n";
+}
+// 导入解析：json 数组 / {"words":[...],"phrases":[...]} / 纯文本（按行解析，
+// 行内逗号/分号再分；含空格的片段视为短语，单词片段视为单词）。返回 {words:[], phrases:[]}
+function parseImportedVocab(text, filename){
+  const t = String(text).trim();
+  const looksJson = /\.json$/i.test(filename) || t.startsWith("{") || t.startsWith("[");
+  const words = [], phrases = [];
+  const push = (arr, forcePhrase) => {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr.map(String)){
+      if (forcePhrase || item.includes(" ")) phrases.push(item);
+      else words.push(item);
+    }
+  };
+  if (looksJson){
+    const obj = JSON.parse(t);
+    if (Array.isArray(obj)) push(obj, false);
+    else if (obj){ push(obj.words, false); push(obj.phrases, true); }
+  } else {
+    for (const line of t.split(/[\n\r]+/)){
+      for (const part of line.split(/[,;]+/)){
+        const s = part.trim();
+        if (!s) continue;
+        if (s.includes(" ")) phrases.push(s); else words.push(s);
+      }
+    }
+  }
+  return {words, phrases};
+}
+/*__CORE_END__*/
+
+/* ---------- 应用状态 ---------- */
+const DEMO = new URLSearchParams(location.search).has("demo");
+const invoke = window.__TAURI__.core.invoke;
+let vocabSet = new Set();
+let phraseSet = new Set();       // 用户认识的短语/搭配
+let vocabPath = null;            // Rust 端记忆的词库文件路径
+let undoStack = [];              // [{kind:'word'|'phrase', word, addBack}] addBack=true 表示撤销时要加回
+let sessionAdded = new Set();    // 本次会话通过点击/添加的词（黄色下划线标记）
+let sessionAddedPhrases = new Set();
+let TOKENS = [];                 // 当前标注文本的 token 序列
+let saveTimer = null;
+let saving = false;              // 防止上一次保存未完成时覆盖状态提示
+
+const DEMO_WORDS = ("the a an and or but if of to in on at by for with from about as is are was were be been " +
+  "am do does did doing done have has had having i you he she it we they me him her them my your our their " +
+  "this that these those not no so very can could will would should just when then what which all any some " +
+  "there here now new one two other same time like make find use data code test text line word file into " +
+  "change run step need first next last").split(" ");
+const DEMO_PHRASES = ["look forward to", "give up", "database schema"];
+
+/* ---------- DOM 工具 ---------- */
+const $ = s => document.querySelector(s);
+const escapeHtml = s => s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function toast(msg, ms = 1800){
+  const el = $("#toast");
+  el.textContent = msg; el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), ms);
+}
+
+/* ---------- 词库读写（经 Rust 命令） ---------- */
+async function loadVocab(){
+  const res = await invoke("load_vocab");
+  vocabPath = res.path;
+  vocabSet = new Set(res.words.map(normalizeWord).filter(Boolean));
+  phraseSet = new Set((res.phrases || []).map(normalizePhrase).filter(Boolean));
+  const base = vocabPath.split(/[\\/]/).pop();
+  $("#fileStatus").textContent = `已连接 ${base}（${vocabSet.size} 词 + ${phraseSet.size} 短语）`;
+  $("#fileStatus").classList.add("ok");
+  renderAll();
+  return res;
+}
+
+async function saveNow(){
+  clearTimeout(saveTimer); saveTimer = null;
+  const el = $("#saveStatus");
+  if (DEMO){ el.textContent = "演示模式：不写磁盘"; el.className = "ok"; return; }
+  if (!vocabPath){
+    el.textContent = "未连接词库文件 · 点「选择词库文件」"; el.className = "dirty"; return;
+  }
+  el.textContent = "保存中…"; el.className = "dirty";
+  try{
+    const doc = JSON.parse(serializeVocab(vocabSet, phraseSet));
+    const info = await invoke("save_vocab", { doc });
+    el.textContent = `✓ 已保存 ${new Date().toLocaleTimeString("zh-CN", {hour12: false})}（${info.count} 词）`;
+    el.className = "ok";
+  }catch(e){
+    el.textContent = "保存失败：" + e; el.className = "dirty";
+  }
+}
+function scheduleSave(){
+  const el = $("#saveStatus");
+  if (!DEMO && vocabPath){ el.textContent = "● 有改动，稍后自动保存…"; el.className = "dirty"; }
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 800);
+}
+
+/* ---------- 渲染 ---------- */
+function renderTokens(){
+  const cont = $("#tokens");
+  if (!TOKENS.length){
+    cont.hidden = true; $("#pasteZone").hidden = false; $("#annoCount").textContent = "";
+    return;
+  }
+  const keepScroll = cont.scrollTop;
+  const {covered, hit} = matchPhrases(TOKENS, phraseSet);
+  let html = "", enCount = 0, knownCount = 0;
+  TOKENS.forEach((p, idx) => {
+    if (p.type === "raw"){ html += escapeHtml(p.text); return; }
+    enCount++;
+    const pk = covered.get(idx);
+    const known = pk !== undefined || isKnownWord(p.text, vocabSet);
+    if (known) knownCount++;
+    const addedMark = pk ? sessionAddedPhrases.has(pk) : sessionAdded.has(normalizeWord(p.text));
+    const cls = "tok " + (known ? "known" : "unk") +
+                (pk ? " phrase" : "") +
+                (addedMark ? " added" : "");
+    const dp = pk ? ` data-p="${escapeHtml(pk)}"` : "";
+    html += `<span class="${cls}" data-w="${escapeHtml(p.text)}"${dp}>${escapeHtml(p.text)}</span>`;
+  });
+  cont.innerHTML = html; cont.scrollTop = keepScroll;
+  cont.hidden = false; $("#pasteZone").hidden = true;
+  $("#annoCount").textContent =
+    `本文 ${enCount} 个英文词 · 认识 ${knownCount} · 生词 ${enCount - knownCount}` +
+    (hit.size ? ` · 短语命中 ${hit.size}` : "") +
+    (sessionAdded.size + sessionAddedPhrases.size ? ` · 本页新标注 ${sessionAdded.size + sessionAddedPhrases.size}` : "");
+}
+
+const VOCAB_RENDER_CAP = 400;
+function renderVocabList(){
+  const q = normalizeWord($("#search").value);
+  const words = [...vocabSet].sort();
+  const phrases = [...phraseSet].sort();
+  const wordHits = q ? words.filter(w => w.includes(q)) : words;
+  const phraseHits = q ? phrases.filter(p => p.includes(q)) : phrases;
+  const total = wordHits.length + phraseHits.length;
+  let html = wordHits.slice(0, VOCAB_RENDER_CAP).map(w =>
+    `<div class="w"><span>${escapeHtml(w)}</span><button class="x" title="删除" data-kind="word" data-x="${escapeHtml(w)}">×</button></div>`
+  ).join("");
+  if (phraseHits.length){
+    html += `<div class="w" style="color:#0ea5e9;font-weight:600">— 短语（${phraseHits.length}）—</div>`;
+    html += phraseHits.slice(0, Math.max(0, VOCAB_RENDER_CAP - wordHits.length)).map(p =>
+      `<div class="w"><span style="font-style:italic">${escapeHtml(p)}</span><button class="x" title="删除短语" data-kind="phrase" data-x="${escapeHtml(p)}">×</button></div>`
+    ).join("");
+  }
+  if (total > VOCAB_RENDER_CAP) html += `<div class="w" style="color:#9ca3af">… 共 ${total} 条，请继续输入以过滤</div>`;
+  $("#vocabList").innerHTML = html;
+  $("#vocabCount").textContent = vocabSet.size;
+  $("#phraseCount").textContent = phraseSet.size;
+}
+
+function renderAll(){ renderTokens(); renderVocabList(); }
+
+/* ---------- 标注交互 ---------- */
+function setTokens(text){
+  TOKENS = tokenizeText(text);
+  sessionAdded = new Set();        // 新文本重新计数
+  sessionAddedPhrases = new Set();
+  renderTokens();
+}
+
+function toggleWord(raw){
+  const w = normalizeWord(raw);
+  if (!w) return;
+  if (vocabSet.has(w)){
+    vocabSet.delete(w);
+    undoStack.push({kind: "word", word: w, addBack: true});   // 撤销时把它加回来
+  }else{
+    vocabSet.add(w);
+    sessionAdded.add(w);
+    undoStack.push({kind: "word", word: w, addBack: false});
+  }
+  if (undoStack.length > 200) undoStack.shift();
+  refreshAfterVocabChange();
+}
+
+function togglePhrase(p){
+  if (!p) return;
+  if (phraseSet.has(p)){
+    phraseSet.delete(p);
+    undoStack.push({kind: "phrase", word: p, addBack: true});
+  }else{
+    phraseSet.add(p);
+    sessionAddedPhrases.add(p);
+    undoStack.push({kind: "phrase", word: p, addBack: false});
+  }
+  if (undoStack.length > 200) undoStack.shift();
+  refreshAfterVocabChange();
+}
+
+function undo(){
+  const op = undoStack.pop();
+  if (!op) return;
+  if (op.kind === "phrase"){
+    if (op.addBack) phraseSet.add(op.word);
+    else { phraseSet.delete(op.word); sessionAddedPhrases.delete(op.word); }
+  }else if (op.addBack) vocabSet.add(op.word);
+  else { vocabSet.delete(op.word); sessionAdded.delete(op.word); }
+  refreshAfterVocabChange();
+}
+
+function refreshAfterVocabChange(){
+  $("#btnUndo").disabled = undoStack.length === 0;
+  renderTokens(); renderVocabList(); scheduleSave();
+}
+
+/* ---------- 事件绑定 ---------- */
+document.addEventListener("paste", e => {
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return; // 输入框内粘贴走默认
+  e.preventDefault();
+  const text = e.clipboardData && e.clipboardData.getData("text");
+  if (text) setTokens(text);
+});
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")){
+    if (e.target && e.target.closest && e.target.closest("input,textarea")) return;
+    e.preventDefault(); undo();
+  }
+});
+$("#tokens").addEventListener("click", e => {
+  const s = e.target.closest(".tok");
+  if (!s) return;
+  if (s.dataset.p) togglePhrase(s.dataset.p);   // 命中短语的词 → 整个短语切换
+  else toggleWord(s.dataset.w);
+});
+$("#btnClear").addEventListener("click", () => { TOKENS = []; sessionAdded = new Set(); sessionAddedPhrases = new Set(); renderTokens(); });
+$("#btnUndo").addEventListener("click", undo);
+$("#btnPick").addEventListener("click", async () => {
+  try{
+    const picked = await invoke("choose_vocab_path");
+    if (!picked){ toast("已取消"); return; }
+    const res = await loadVocab();
+    toast(`已切换词库：${res.words.length} 词`);
+  }catch(e){ toast("选择词库失败：" + e, 3500); }
+});
+$("#search").addEventListener("input", renderVocabList);
+$("#addWord").addEventListener("keydown", e => { if (e.key === "Enter") addManual(); });
+$("#btnAdd").addEventListener("click", addManual);
+$("#vocabList").addEventListener("click", e => {
+  const x = e.target.closest("button.x");
+  if (!x) return;
+  const w = x.dataset.x;
+  const removed = x.dataset.kind === "phrase" ? phraseSet.delete(w) : vocabSet.delete(w);
+  if (removed){ undoStack.push({kind: x.dataset.kind, word: w, addBack: true}); refreshAfterVocabChange(); }
+});
+$("#btnImport").addEventListener("click", async () => {
+  try{
+    const f = await invoke("import_words_file");
+    if (!f) return;
+    const parsed = parseImportedVocab(f.content, f.name);
+    const nW = mergeWordList(vocabSet, parsed.words);
+    const nP = mergePhraseList(phraseSet, parsed.phrases);
+    refreshAfterVocabChange();
+    toast(`导入完成：新增单词 ${nW} · 短语 ${nP}（重复已跳过）`);
+  }catch(e){ toast("导入失败：" + e, 3500); }
+});
+$("#btnExport").addEventListener("click", async () => {
+  try{
+    const doc = JSON.parse(serializeVocab(vocabSet, phraseSet));
+    const saved = await invoke("export_vocab_file", { doc });
+    if (saved) toast("已导出到 " + saved, 3000);
+  }catch(e){ toast("导出失败：" + e, 3500); }
+});
+$("#btnWipe").addEventListener("click", () => {
+  if (!vocabSet.size && !phraseSet.size) return;
+  if (!confirm(`确定清空全部 ${vocabSet.size} 个词 + ${phraseSet.size} 条短语吗？此操作可以用「撤销」回退一次。`)){
+    return;
+  }
+  for (const w of [...vocabSet]) undoStack.push({kind: "word", word: w, addBack: true});
+  for (const p of [...phraseSet]) undoStack.push({kind: "phrase", word: p, addBack: true});
+  vocabSet = new Set();
+  phraseSet = new Set();
+  refreshAfterVocabChange();
+});
+
+function addManual(){
+  const input = $("#addWord");
+  const raw = input.value;
+  if (!raw.trim()){ return; }
+  if (raw.includes(" ")){                       // 含空格 → 按短语处理
+    const p = normalizePhrase(raw);
+    if (!isValidPhrase(p)){ toast("短语需为空格分隔的英文词"); return; }
+    if (phraseSet.has(p)){ toast(`"${p}" 已在短语中`); return; }
+    phraseSet.add(p); sessionAddedPhrases.add(p);
+    undoStack.push({kind: "phrase", word: p, addBack: false});
+    input.value = "";
+    refreshAfterVocabChange();
+    return;
+  }
+  const w = normalizeWord(raw);
+  if (!w){ return; }
+  if (!/^[a-z][a-z'-]*$/.test(w)){ toast("请输入英文单词（可含撇号/连字符）"); return; }
+  if (vocabSet.has(w)){ toast(`"${w}" 已在词库中`); return; }
+  vocabSet.add(w); sessionAdded.add(w);
+  undoStack.push({kind: "word", word: w, addBack: false});
+  input.value = "";
+  refreshAfterVocabChange();
+}
+
+/* ---------- 启动 ---------- */
+(async function init(){
+  if (DEMO){
+    $("#demoBanner").hidden = false;
+    vocabSet = new Set(DEMO_WORDS);
+    phraseSet = new Set(DEMO_PHRASES);
+    $("#fileStatus").textContent = "演示模式（内存词库）";
+    $("#fileStatus").classList.add("ok");
+    $("#saveStatus").textContent = "演示模式：不写磁盘";
+    $("#saveStatus").className = "ok";
+    renderAll();
+    return;
+  }
+  try{
+    await loadVocab();
+  }catch(e){
+    vocabPath = null;
+    $("#fileStatus").textContent = "未连接词库文件 —— 点「选择词库文件」";
+    $("#saveStatus").textContent = "";
+    toast(String(e), 4000);
+  }
+})();
+</script>
+</body>
+</html>

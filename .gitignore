@@ -1,0 +1,17 @@
+# Rust / Tauri 构建产物
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# Node
+desktop/node_modules/
+
+# Python
+__pycache__/
+
+# 本地打包与日志
+*.zip
+*.log
+LanglishAnnotator.exe
+
+# ZCode 会话产物
+.zcode/
