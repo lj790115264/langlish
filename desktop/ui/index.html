@@ -66,6 +66,20 @@
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;
          font-size:13px;padding:8px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .25s}
   #toast.show{opacity:.95}
+  #exitModal{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;
+             background:rgba(96,112,125,.30);backdrop-filter:blur(2px)}
+  #exitModal[hidden]{display:none}
+  .exit-card{background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(56,72,84,.28);
+             padding:26px 30px 22px;width:min(360px,88vw);text-align:center}
+  .exit-card h3{margin:0 0 8px;font-size:16px;color:#33414d}
+  .exit-card p{margin:0 0 18px;font-size:13px;color:#7c8894;line-height:1.7}
+  .exit-card p b{color:#5c6d7a}
+  .exit-actions{display:flex;gap:10px}
+  .exit-actions button{flex:1;border-radius:8px;padding:9px 0;font-size:13.5px;border:none;cursor:pointer}
+  #exitHide{background:#93a5b1;color:#fff}
+  #exitHide:hover{background:#8498a6}
+  #exitQuit{background:#fff;color:#66717c;border:1px solid #d6dde2}
+  #exitQuit:hover{background:#f2f5f7;border-color:#c3ccd3}
 </style>
 </head>
 <body>
@@ -101,6 +115,16 @@
        种子词表：美国小学分级标准（Dolch 220 + 名词 + Fry 1000）。输入含空格即按短语入库。</p>
   </aside>
 </main>
+<div id="exitModal" hidden>
+  <div class="exit-card">
+    <h3>关闭 Langlish？</h3>
+    <p>隐藏到后台后按 <b>Alt + W</b> 随时唤回，<br>标注历史与本页内容都会保留。</p>
+    <div class="exit-actions">
+      <button id="exitHide">隐藏到后台</button>
+      <button id="exitQuit">直接退出</button>
+    </div>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -515,6 +539,21 @@ function addManual(){
   refreshAfterVocabChange();
 }
 
+/* ---------- 退出弹窗（点右上角 × 时由 Rust 端发 close-requested 事件触发） ---------- */
+function initExitFlow(){
+  const modal = $("#exitModal");
+  const { listen } = window.__TAURI__.event;
+  listen("close-requested", () => { modal.hidden = false; });
+  $("#exitHide").addEventListener("click", async () => {
+    modal.hidden = true;
+    try{ await invoke("hide_window"); }catch(e){ toast(String(e)); }
+  });
+  $("#exitQuit").addEventListener("click", () => { modal.hidden = true; invoke("exit_app"); });
+  // 点遮罩或按 Esc = 取消（窗口保持打开）
+  modal.addEventListener("click", e => { if (e.target === modal) modal.hidden = true; });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !modal.hidden) modal.hidden = true; });
+}
+
 /* ---------- 启动 ---------- */
 (async function init(){
   if (DEMO){
@@ -530,8 +569,10 @@ function addManual(){
   }
   try{
     await loadVocab();
+    initExitFlow();
   }catch(e){
     vocabPath = null;
+    initExitFlow();
     $("#fileStatus").textContent = "未连接词库文件 —— 点「选择词库文件」";
     $("#saveStatus").textContent = "";
     toast(String(e), 4000);

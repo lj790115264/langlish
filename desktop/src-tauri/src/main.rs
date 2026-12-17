@@ -164,6 +164,27 @@ fn vocab_file_path(state: &tauri::State<AppState>) -> Result<String, String> {
     }
 }
 
+// 真前台判断：GetForegroundWindow 是系统真值，不受启动初期焦点事件未派发影响
+#[cfg(windows)]
+fn is_foreground(window: &tauri::WebviewWindow) -> bool {
+    match window.hwnd() {
+        Ok(hwnd) => unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() == hwnd.0
+        },
+        Err(_) => false,
+    }
+}
+
+#[tauri::command]
+fn hide_window(window: tauri::Window) {
+    let _ = window.hide();
+}
+
+#[tauri::command]
+fn exit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 fn load_vocab(state: tauri::State<AppState>) -> Result<VocabResponse, String> {
     let path = vocab_file_path(&state)?;
@@ -259,10 +280,10 @@ fn main() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
-                    // Alt+W：开关式唤起 —— 无焦点时恢复+置前+聚焦；已聚焦时最小化收到后台
+                    // Alt+W：开关式唤起 —— 非前台时恢复+置前+聚焦；已是前台窗口时最小化收到后台
                     if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         if let Some(w) = app.get_webview_window("main") {
-                            if w.is_focused().unwrap_or(false) {
+                            if is_foreground(&w) {
                                 let _ = w.minimize();
                             } else {
                                 let _ = w.unminimize();
@@ -306,27 +327,11 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // 点右上角 × 时询问：隐藏到后台（Alt+W 可唤回）还是直接退出
+            // 点右上角 × → 交给前端风格化弹窗决定 隐藏/退出
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let window = window.clone();
-                std::thread::spawn(move || {
-                    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-                    let hide = window
-                        .dialog()
-                        .message("隐藏到后台（Alt+W 随时唤回），还是直接退出应用？")
-                        .title("Langlish 词库标注")
-                        .buttons(MessageDialogButtons::OkCancelCustom(
-                            "隐藏到后台".into(),
-                            "直接退出".into(),
-                        ))
-                        .blocking_show();
-                    if hide {
-                        let _ = window.hide();
-                    } else {
-                        window.app_handle().exit(0);
-                    }
-                });
+                use tauri::Emitter;
+                let _ = window.emit("close-requested", ());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -334,7 +339,9 @@ fn main() {
             save_vocab,
             choose_vocab_path,
             import_words_file,
-            export_vocab_file
+            export_vocab_file,
+            hide_window,
+            exit_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running langlish annotator");
