@@ -305,6 +305,30 @@ fn main() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            // 点右上角 × 时询问：隐藏到后台（Alt+W 可唤回）还是直接退出
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let window = window.clone();
+                std::thread::spawn(move || {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+                    let hide = window
+                        .dialog()
+                        .message("隐藏到后台（Alt+W 随时唤回），还是直接退出应用？")
+                        .title("Langlish 词库标注")
+                        .buttons(MessageDialogButtons::OkCancelCustom(
+                            "隐藏到后台".into(),
+                            "直接退出".into(),
+                        ))
+                        .blocking_show();
+                    if hide {
+                        let _ = window.hide();
+                    } else {
+                        window.app_handle().exit(0);
+                    }
+                });
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             load_vocab,
             save_vocab,
