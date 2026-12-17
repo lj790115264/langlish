@@ -280,11 +280,11 @@ fn main() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
-                    // Alt+W：开关式唤起 —— 非前台时恢复+置前+聚焦；已是前台窗口时最小化收到后台
+                    // Alt+W：开关式 —— 非前台时恢复+置前+聚焦；前台时隐藏到后台（任务栏同步消失，Alt+W 唤回）
                     if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         if let Some(w) = app.get_webview_window("main") {
                             if is_foreground(&w) {
-                                let _ = w.minimize();
+                                let _ = w.hide();
                             } else {
                                 let _ = w.unminimize();
                                 let _ = w.show();
