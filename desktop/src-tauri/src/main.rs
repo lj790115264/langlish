@@ -259,12 +259,16 @@ fn main() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
-                    // Alt+W：恢复 + 置前 + 聚焦主窗口
+                    // Alt+W：开关式唤起 —— 无焦点时恢复+置前+聚焦；已聚焦时最小化收到后台
                     if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.unminimize();
-                            let _ = w.show();
-                            let _ = w.set_focus();
+                            if w.is_focused().unwrap_or(false) {
+                                let _ = w.minimize();
+                            } else {
+                                let _ = w.unminimize();
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
                         }
                     }
                 })
