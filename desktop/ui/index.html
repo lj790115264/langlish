@@ -94,7 +94,7 @@
 <main>
   <section class="card" id="annoCard">
     <div id="pasteZone">把 AI 回复（或任意文本）<b>粘贴</b>到这里<br>
-      英文单词会变成可点击 · 绿色 = 认识 · 点一下即可标注 / 取消标注 · Ctrl+Z 撤销</div>
+      英文单词会变成可点击 · 绿色 = 认识 · 左键点击 = 标注 / 取消 · 右键单词 = 复制 · Ctrl+Z 撤销</div>
     <div id="tokens" hidden></div>
     <div id="annoBar">
       <button id="btnClear">清空文本</button>
@@ -465,6 +465,13 @@ $("#tokens").addEventListener("click", e => {
   if (s.dataset.p) togglePhrase(s.dataset.p);   // 命中短语的词 → 整个短语切换
   else toggleWord(s.dataset.w);
 });
+$("#tokens").addEventListener("contextmenu", e => {
+  const s = e.target.closest(".tok");
+  if (!s) return;
+  e.preventDefault();                            // 右键单词 = 复制该单词（不弹浏览器菜单）
+  const w = s.dataset.w;
+  copyText(w).then(ok => toast(ok ? `已复制 ${w}` : "复制失败", 1200));
+});
 $("#btnClear").addEventListener("click", () => { TOKENS = []; sessionAdded = new Set(); sessionAddedPhrases = new Set(); renderTokens(); });
 $("#btnUndo").addEventListener("click", undo);
 $("#btnPick").addEventListener("click", async () => {
@@ -555,6 +562,25 @@ function initExitFlow(){
 }
 
 /* ---------- CLI 接口（Rust :8735 → push 事件 → 标注区；提醒走桌面右下角独立小窗） ---------- */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    // 剪贴板 API 不可用时降级为隐藏文本框方案
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) {}
+    ta.remove();
+    return ok;
+  }
+}
+
 async function initCliBridge(){
   const { listen } = window.__TAURI__.event;
   await listen("push-text", e => {
