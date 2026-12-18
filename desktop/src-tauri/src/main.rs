@@ -55,6 +55,9 @@ struct AppState {
     vocab_path: Mutex<String>,
 }
 
+// CLI 接口 → toast 小窗 的提醒队列：toast 页面每 400ms 拉取一次（拉取模型，不依赖事件系统）
+struct ToastQueue(Mutex<std::collections::VecDeque<serde_json::Value>>);
+
 fn config_path(app: &tauri::AppHandle) -> PathBuf {
     let dir = app.path().app_data_dir().expect("app data dir unavailable");
     let _ = fs::create_dir_all(&dir);
@@ -194,8 +197,19 @@ fn show_window(window: tauri::Window) {
 
 // ---------- CLI 接口（仅监听 127.0.0.1，供本机 agent / 脚本调用） ----------
 // GET  /ping  → 探测应用是否在运行
-// POST /push  → 文本送入标注区（等效于复制到标注程序粘贴）
-// POST /notify→ 右下角卡片提醒（窗口隐藏时自动唤起；相同内容未点击前去重由前端处理）
+// POST /push  → 文本送入主窗口标注区（等效粘贴）+ 桌面 toast 确认
+// POST /notify→ Windows 桌面右下角 toast 提醒（独立小窗，主窗口状态无关）
+// body 解码：UTF-8 优先，失败回退 GBK（中文 Windows 控制台常见）
+
+fn decode_body(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.trim().to_string(),
+        Err(_) => {
+            let (cow, _, _) = encoding_rs::GBK.decode(bytes);
+            cow.trim().to_string()
+        }
+    }
+}
 
 fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
@@ -248,9 +262,9 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
     let method = parts.next().unwrap_or("").to_string();
     let path_full = parts.next().unwrap_or("").to_string();
     let path = path_full.split('?').next().unwrap_or("").to_string();
-    let body = match find_sub(&buf, HEADER_END) {
-        Some(pos) => String::from_utf8_lossy(&buf[pos + HEADER_END.len()..]).into_owned(),
-        None => String::new(),
+    let body_bytes: Vec<u8> = match find_sub(&buf, HEADER_END) {
+        Some(pos) => buf[pos + HEADER_END.len()..].to_vec(),
+        None => Vec::new(),
     };
     let (code, reason, body_json) = match (method.as_str(), path.as_str()) {
         ("GET", "/ping") => (
@@ -259,30 +273,39 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
             "{\"ok\":true,\"service\":\"langlish-cli\"}".to_string(),
         ),
         ("POST", "/push") => {
-            let trimmed = body.trim().to_string();
-            if trimmed.is_empty() {
+            let text = decode_body(&body_bytes);
+            if text.is_empty() {
                 (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
             } else {
                 use tauri::Emitter;
-                let _ = app.emit("push-text", trimmed);
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.emit("push-text", text.clone());
+                }
+                if let Some(toast) = ensure_toast_window(app) {
+                    let _ = toast.set_ignore_cursor_events(false);
+                    if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
+                        q.push_back(serde_json::json!({"kind": "push", "text": text}));
+                    }
+                    position_toast(app);
+                    let _ = toast.show();
+                }
                 (200, "OK", "{\"ok\":true,\"action\":\"pushed\"}".to_string())
             }
         }
         ("POST", "/notify") => {
-            let trimmed = body.trim().to_string();
-            if trimmed.is_empty() {
+            let text = decode_body(&body_bytes);
+            if text.is_empty() {
                 (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
             } else {
-                // 窗口隐藏时先唤起，保证提醒可见；去重（相同内容未点击不重复弹）在前端处理
-                if let Some(w) = app.get_webview_window("main") {
-                    if !w.is_visible().unwrap_or(true) {
-                        let _ = w.unminimize();
-                        let _ = w.show();
-                        let _ = w.set_focus();
+                // 桌面右下角独立小窗，主窗口可见与否都不影响
+                if let Some(toast) = ensure_toast_window(app) {
+                    let _ = toast.set_ignore_cursor_events(false);
+                    if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
+                        q.push_back(serde_json::json!({"kind": "notify", "text": text}));
                     }
+                    position_toast(app);
+                    let _ = toast.show();
                 }
-                use tauri::Emitter;
-                let _ = app.emit("cli-notify", trimmed);
                 (200, "OK", "{\"ok\":true,\"action\":\"notified\"}".to_string())
             }
         }
@@ -315,6 +338,51 @@ fn start_cli_server(app: tauri::AppHandle) {
         }
         Err(e) => eprintln!("CLI 接口端口 8735 绑定失败（可能被其他程序占用）: {e}"),
     });
+}
+
+// ---------- 桌面 toast 小窗（Windows 右下角，独立于主窗口） ----------
+// 注意：Windows 下 Tauri 窗口必须在主线程创建（setup 里预建隐藏），
+// 从 HTTP 服务线程惰性创建会得到一个页面永远加载不出来的白板窗口。
+
+fn ensure_toast_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    app.get_webview_window("toast")
+}
+
+fn position_toast(app: &tauri::AppHandle) {
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        if let Some(win) = app.get_webview_window("toast") {
+            let m = monitor.size();
+            let mp = monitor.position();
+            let s = win.outer_size().unwrap_or_default();
+            // 右下角；纵向多留 64px 避开任务栏
+            let x = mp.x + m.width as i32 - s.width as i32 - 16;
+            let y = mp.y + m.height as i32 - s.height as i32 - 64;
+            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+    }
+}
+
+#[tauri::command]
+fn resize_toast_window(app: tauri::AppHandle, width: f64, height: f64) {
+    if let Some(w) = app.get_webview_window("toast") {
+        use tauri::LogicalSize;
+        let _ = w.set_size(LogicalSize::new(width, height));
+        position_toast(&app);
+    }
+}
+
+#[tauri::command]
+fn set_toast_click_through(app: tauri::AppHandle, ignore: bool) {
+    if let Some(w) = app.get_webview_window("toast") {
+        let _ = w.set_ignore_cursor_events(ignore);
+    }
+}
+
+// toast 页面轮询拉取待展示的提醒（事件系统对第二 webview 不可靠，改用拉取模型）
+#[tauri::command]
+fn drain_toasts(state: tauri::State<ToastQueue>) -> Result<Vec<serde_json::Value>, String> {
+    let mut q = state.0.lock().map_err(|e| e.to_string())?;
+    Ok(q.drain(..).collect())
 }
 
 #[tauri::command]
@@ -449,6 +517,26 @@ fn main() {
             app.manage(AppState {
                 vocab_path: Mutex::new(vocab_path),
             });
+            app.manage(ToastQueue(Mutex::new(std::collections::VecDeque::new())));
+            // 主线程预建隐藏的桌面 toast 小窗（右下角提醒用），随应用常驻
+            let _ = tauri::WebviewWindowBuilder::new(
+                app,
+                "toast",
+                tauri::WebviewUrl::App("toast.html".into()),
+            )
+            .title("")
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .visible(false)
+            .inner_size(360.0, 60.0)
+            .build();
+            if let Some(w) = app.get_webview_window("toast") {
+                let _ = w.set_ignore_cursor_events(true); // 空透明区不挡桌面点击
+            }
             start_cli_server(app.handle().clone());
             // 全局热键：注册失败（如被占用）不阻断启动，仅在终端提示
             {
@@ -475,7 +563,10 @@ fn main() {
             export_vocab_file,
             hide_window,
             exit_app,
-            show_window
+            show_window,
+            resize_toast_window,
+            set_toast_click_through,
+            drain_toasts
         ])
         .run(tauri::generate_context!())
         .expect("error while running langlish annotator");

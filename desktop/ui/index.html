@@ -80,12 +80,6 @@
   #exitHide:hover{background:#8498a6}
   #exitQuit{background:#fff;color:#66717c;border:1px solid #d6dde2}
   #exitQuit:hover{background:#f2f5f7;border-color:#c3ccd3}
-  #notifyStack{position:fixed;right:16px;bottom:16px;z-index:60;display:flex;flex-direction:column;gap:8px;max-width:340px}
-  .notify{background:#fff;border:1px solid #d6dde2;border-left:4px solid #93a5b1;border-radius:10px;
-          box-shadow:0 8px 24px rgba(56,72,84,.22);padding:10px 14px;font-size:13px;color:#33414d;
-          cursor:pointer;word-break:break-word}
-  .notify:hover{border-color:#b9c6cf}
-  .notify .n-title{font-weight:600;font-size:11.5px;color:#84939f;margin-bottom:4px;letter-spacing:.5px}
 </style>
 </head>
 <body>
@@ -131,7 +125,6 @@
     </div>
   </div>
 </div>
-<div id="notifyStack"></div>
 <div id="toast"></div>
 
 <script>
@@ -561,31 +554,12 @@ function initExitFlow(){
   document.addEventListener("keydown", e => { if (e.key === "Escape" && !modal.hidden) modal.hidden = true; });
 }
 
-/* ---------- CLI 接口（Rust :8735 → 事件 → 右下角卡片） ---------- */
-let pendingNotifies = new Set();   // 未点击的提醒文本：相同内容不重复弹，点击后可再次提醒
-function notifyCard(title, text, onClick){
-  const stack = $("#notifyStack");
-  const card = document.createElement("div");
-  card.className = "notify";
-  card.innerHTML = `<div class="n-title">${escapeHtml(title)}</div><div>${escapeHtml(text)}</div>`;
-  card.addEventListener("click", () => { if (onClick) onClick(); card.remove(); });
-  stack.appendChild(card);
-  while (stack.children.length > 6) stack.firstElementChild.remove();  // 防堆积
-}
+/* ---------- CLI 接口（Rust :8735 → push 事件 → 标注区；提醒走桌面右下角独立小窗） ---------- */
 async function initCliBridge(){
   const { listen } = window.__TAURI__.event;
   await listen("push-text", e => {
     const text = String(e.payload ?? "");
-    if (!text) return;
-    setTokens(text);
-    notifyCard("Agent 推送", "已送入标注区，点击查看窗口", () => { invoke("show_window"); });
-  });
-  await listen("cli-notify", e => {
-    const text = String(e.payload ?? "");
-    if (!text) return;
-    if (pendingNotifies.has(text)) return;   // 未点击：相同提醒不重复弹
-    pendingNotifies.add(text);
-    notifyCard("提醒", text, () => { pendingNotifies.delete(text); });
+    if (text) setTokens(text);
   });
 }
 

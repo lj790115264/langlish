@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  #dbg { color: #ffd54f; font: 12px monospace; padding: 4px; display: none; }
+  #stack { display: flex; flex-direction: column; gap: 8px; padding: 0 2px; }
+  .card { background: rgba(255, 255, 255, .97); border: 1px solid #d6dde2;
+          border-left: 4px solid #93a5b1; border-radius: 10px;
+          box-shadow: 0 8px 24px rgba(56, 72, 84, .30);
+          padding: 10px 14px; font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+          font-size: 13px; color: #33414d; cursor: pointer; word-break: break-word; }
+  .card:hover { border-color: #b9c6cf; }
+  .card .t { font-weight: 600; font-size: 11.5px; color: #84939f; margin-bottom: 4px; letter-spacing: .5px; }
+</style>
+</head>
+<body>
+<div id="dbg"></div>
+<div id="stack"></div>
+<script>
+const { invoke } = window.__TAURI__.core;
+const dbg = document.getElementById('dbg');
+const pending = new Set();               // 未点击的提醒文本：相同内容不重复弹
+const stack = document.getElementById('stack');
+
+function sync() {
+  const h = Math.max(1, Math.ceil(stack.offsetHeight));
+  invoke('resize_toast_window', { width: 360, height: h });
+  invoke('set_toast_click_through', { ignore: stack.children.length === 0 });
+}
+
+function addCard(kind, text) {
+  if (!text || pending.has(text)) return;         // 未点击：相同提醒不重复弹
+  pending.add(text);
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.dataset.text = text;
+  const title = document.createElement('div');
+  title.className = 't';
+  title.textContent = kind === 'push' ? 'Agent 推送 · 点击查看窗口' : '提醒 · 点击关闭';
+  const body = document.createElement('div');
+  body.textContent = text;
+  card.appendChild(title);
+  card.appendChild(body);
+  card.addEventListener('click', () => {
+    pending.delete(text);
+    card.remove();
+    if (kind === 'push') invoke('show_window');   // 推送卡片：点击唤回主窗口
+    sync();
+  });
+  stack.appendChild(card);
+  while (stack.children.length > 6) {              // 防堆积，挤掉的条目允许再次提醒
+    const first = stack.firstElementChild;
+    pending.delete(first.dataset.text);
+    first.remove();
+  }
+  requestAnimationFrame(sync);
+}
+
+async function poll() {
+  try {
+    const items = await invoke('drain_toasts');
+    for (const p of items) addCard(String(p.kind ?? 'notify'), String(p.text ?? ''));
+  } catch (e) { /* 窗口刚启动 invoke 未就绪，下个周期重试 */ }
+}
+
+setInterval(poll, 400);
+poll();
+</script>
+</body>
+</html>
