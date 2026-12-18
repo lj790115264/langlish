@@ -186,6 +186,138 @@ fn exit_app(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn show_window(window: tauri::Window) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+// ---------- CLI 接口（仅监听 127.0.0.1，供本机 agent / 脚本调用） ----------
+// GET  /ping  → 探测应用是否在运行
+// POST /push  → 文本送入标注区（等效于复制到标注程序粘贴）
+// POST /notify→ 右下角卡片提醒（窗口隐藏时自动唤起；相同内容未点击前去重由前端处理）
+
+fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn content_length(headers: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(headers);
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(v) = lower.strip_prefix("content-length:") {
+            return v.trim().parse().unwrap_or(0);
+        }
+    }
+    0
+}
+
+fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
+    use std::io::{Read, Write};
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 8192];
+    const HEADER_END: &[u8] = b"\r\n\r\n";
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = find_sub(&buf, HEADER_END) {
+                    let want = content_length(&buf[..pos]);
+                    let body_start = pos + HEADER_END.len();
+                    while buf.len() - body_start < want {
+                        match stream.read(&mut tmp) {
+                            Ok(0) => break,
+                            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                            Err(_) => break,
+                        }
+                    }
+                    break;
+                }
+                if buf.len() > 1024 * 1024 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let first = text.split("\r\n").next().unwrap_or("");
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path_full = parts.next().unwrap_or("").to_string();
+    let path = path_full.split('?').next().unwrap_or("").to_string();
+    let body = match find_sub(&buf, HEADER_END) {
+        Some(pos) => String::from_utf8_lossy(&buf[pos + HEADER_END.len()..]).into_owned(),
+        None => String::new(),
+    };
+    let (code, reason, body_json) = match (method.as_str(), path.as_str()) {
+        ("GET", "/ping") => (
+            200,
+            "OK",
+            "{\"ok\":true,\"service\":\"langlish-cli\"}".to_string(),
+        ),
+        ("POST", "/push") => {
+            let trimmed = body.trim().to_string();
+            if trimmed.is_empty() {
+                (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
+            } else {
+                use tauri::Emitter;
+                let _ = app.emit("push-text", trimmed);
+                (200, "OK", "{\"ok\":true,\"action\":\"pushed\"}".to_string())
+            }
+        }
+        ("POST", "/notify") => {
+            let trimmed = body.trim().to_string();
+            if trimmed.is_empty() {
+                (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
+            } else {
+                // 窗口隐藏时先唤起，保证提醒可见；去重（相同内容未点击不重复弹）在前端处理
+                if let Some(w) = app.get_webview_window("main") {
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.unminimize();
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                }
+                use tauri::Emitter;
+                let _ = app.emit("cli-notify", trimmed);
+                (200, "OK", "{\"ok\":true,\"action\":\"notified\"}".to_string())
+            }
+        }
+        _ => (
+            404,
+            "Not Found",
+            "{\"ok\":false,\"error\":\"use GET /ping, POST /push or POST /notify\"}".to_string(),
+        ),
+    };
+    let resp = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_json}",
+        body_json.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+}
+
+fn start_cli_server(app: tauri::AppHandle) {
+    std::thread::spawn(move || match std::net::TcpListener::bind("127.0.0.1:8735") {
+        Ok(listener) => {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(s) => {
+                        let app = app.clone();
+                        std::thread::spawn(move || handle_cli_client(&app, s));
+                    }
+                    Err(_) => continue,
+                }
+            }
+        }
+        Err(e) => eprintln!("CLI 接口端口 8735 绑定失败（可能被其他程序占用）: {e}"),
+    });
+}
+
+#[tauri::command]
 fn load_vocab(state: tauri::State<AppState>) -> Result<VocabResponse, String> {
     let path = vocab_file_path(&state)?;
     let text = fs::read_to_string(&path).map_err(|e| format!("读取 {path} 失败: {e}"))?;
@@ -317,6 +449,7 @@ fn main() {
             app.manage(AppState {
                 vocab_path: Mutex::new(vocab_path),
             });
+            start_cli_server(app.handle().clone());
             // 全局热键：注册失败（如被占用）不阻断启动，仅在终端提示
             {
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
@@ -341,7 +474,8 @@ fn main() {
             import_words_file,
             export_vocab_file,
             hide_window,
-            exit_app
+            exit_app,
+            show_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running langlish annotator");
