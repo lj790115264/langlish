@@ -24,9 +24,13 @@ const dbg = document.getElementById('dbg');
 const stack = document.getElementById('stack');
 
 function sync() {
+  if (stack.children.length === 0) {
+    invoke('hide_toast_window');       // 空栈整窗隐藏，不留白条
+    return;
+  }
   const h = Math.max(1, Math.ceil(stack.offsetHeight));
   invoke('resize_toast_window', { width: 360, height: h });
-  invoke('set_toast_click_through', { ignore: stack.children.length === 0 });
+  invoke('set_toast_click_through', { ignore: false });
 }
 
 function addCard(kind, text) {

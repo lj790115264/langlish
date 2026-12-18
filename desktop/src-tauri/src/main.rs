@@ -201,6 +201,15 @@ fn show_window(window: tauri::Window) {
     let _ = window.set_focus();
 }
 
+#[tauri::command]
+fn hide_toast_window(app: tauri::AppHandle) {
+    // 卡片清空后整窗隐藏：不留白条残影，恢复点击穿透；下次提醒自动 show
+    if let Some(w) = app.get_webview_window("toast") {
+        let _ = w.set_ignore_cursor_events(true);
+        let _ = w.hide();
+    }
+}
+
 // ---------- CLI 接口（仅监听 127.0.0.1，供本机 agent / 脚本调用） ----------
 // GET  /ping  → 探测应用是否在运行
 // POST /push  → 文本送入主窗口标注区（等效粘贴）+ 桌面 toast 确认
@@ -626,6 +635,7 @@ fn main() {
             hide_window,
             exit_app,
             show_window,
+            hide_toast_window,
             resize_toast_window,
             set_toast_click_through,
             drain_toasts
