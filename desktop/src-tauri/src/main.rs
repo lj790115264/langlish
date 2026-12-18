@@ -55,6 +55,12 @@ struct AppState {
     vocab_path: Mutex<String>,
 }
 
+// toast 卡片闸门：有未点击的卡片时拒绝新的 /push；同时记录上一条提醒文本用于去重
+struct PendingToasts {
+    count: Mutex<usize>,
+    last_text: Mutex<String>,
+}
+
 // CLI 接口 → toast 小窗 的提醒队列：toast 页面每 400ms 拉取一次（拉取模型，不依赖事件系统）
 struct ToastQueue(Mutex<std::collections::VecDeque<serde_json::Value>>);
 
@@ -226,6 +232,25 @@ fn content_length(headers: &[u8]) -> usize {
     0
 }
 
+fn bump_pending(app: &tauri::AppHandle, n: usize) {
+    let st = app.state::<PendingToasts>();
+    let Ok(mut c) = st.count.lock() else { return };
+    *c += n;
+}
+
+fn set_last_notify(app: &tauri::AppHandle, text: &str) {
+    let st = app.state::<PendingToasts>();
+    let Ok(mut t) = st.last_text.lock() else { return };
+    *t = text.to_string();
+}
+
+#[tauri::command]
+fn toast_card_clicked(state: tauri::State<PendingToasts>) -> Result<(), String> {
+    let mut n = state.count.lock().map_err(|e| e.to_string())?;
+    *n = n.saturating_sub(1);
+    Ok(())
+}
+
 fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
     use std::io::{Read, Write};
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
@@ -277,19 +302,35 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
             if text.is_empty() {
                 (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
             } else {
-                use tauri::Emitter;
-                if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.emit("push-text", text.clone());
-                }
-                if let Some(toast) = ensure_toast_window(app) {
-                    let _ = toast.set_ignore_cursor_events(false);
-                    if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
-                        q.push_back(serde_json::json!({"kind": "push", "text": text}));
+                // 闸门：有未点击的提醒卡片时拒绝新推送，让用户先处理
+                let pending = app
+                    .state::<PendingToasts>()
+                    .count
+                    .lock()
+                    .map(|c| *c)
+                    .unwrap_or(0);
+                if pending >= 1 {
+                    (
+                        409,
+                        "Conflict",
+                        "{\"ok\":false,\"error\":\"有未点击的提醒卡片，请先点击处理后再推送\"}".to_string(),
+                    )
+                } else {
+                    use tauri::Emitter;
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.emit("push-text", text.clone());
                     }
-                    position_toast(app);
-                    let _ = toast.show();
+                    if let Some(toast) = ensure_toast_window(app) {
+                        let _ = toast.set_ignore_cursor_events(false);
+                        if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
+                            q.push_back(serde_json::json!({"kind": "push", "text": text}));
+                        }
+                        position_toast(app);
+                        let _ = toast.show();
+                    }
+                    bump_pending(app, 1);
+                    (200, "OK", "{\"ok\":true,\"action\":\"pushed\"}".to_string())
                 }
-                (200, "OK", "{\"ok\":true,\"action\":\"pushed\"}".to_string())
             }
         }
         ("POST", "/notify") => {
@@ -297,16 +338,33 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
             if text.is_empty() {
                 (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
             } else {
-                // 桌面右下角独立小窗，主窗口可见与否都不影响
-                if let Some(toast) = ensure_toast_window(app) {
+                // 桌面右下角独立小窗，主窗口可见与否都不影响；
+                // 相同文本未点击前直接去重（不弹卡也不计数）
+                let (pending, last) = {
+                    let st = app.state::<PendingToasts>();
+                    let count = st.count.lock().map(|c| *c).unwrap_or(0);
+                    let last = st
+                        .last_text
+                        .lock()
+                        .map(|t| t.clone())
+                        .unwrap_or_default();
+                    (count, last)
+                };
+                if pending >= 1 && last == text {
+                    (200, "OK", "{\"ok\":true,\"deduped\":true}".to_string())
+                } else if let Some(toast) = ensure_toast_window(app) {
                     let _ = toast.set_ignore_cursor_events(false);
                     if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
                         q.push_back(serde_json::json!({"kind": "notify", "text": text}));
                     }
                     position_toast(app);
                     let _ = toast.show();
+                    bump_pending(app, 1);
+                    set_last_notify(app, &text);
+                    (200, "OK", "{\"ok\":true,\"action\":\"notified\"}".to_string())
+                } else {
+                    (200, "OK", "{\"ok\":true,\"action\":\"notified\"}".to_string())
                 }
-                (200, "OK", "{\"ok\":true,\"action\":\"notified\"}".to_string())
             }
         }
         _ => (
@@ -516,6 +574,10 @@ fn main() {
             };
             app.manage(AppState {
                 vocab_path: Mutex::new(vocab_path),
+            });
+            app.manage(PendingToasts {
+                count: Mutex::new(0),
+                last_text: Mutex::new(String::new()),
             });
             app.manage(ToastQueue(Mutex::new(std::collections::VecDeque::new())));
             // 主线程预建隐藏的桌面 toast 小窗（右下角提醒用），随应用常驻

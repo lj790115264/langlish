@@ -21,7 +21,6 @@
 <script>
 const { invoke } = window.__TAURI__.core;
 const dbg = document.getElementById('dbg');
-const pending = new Set();               // 未点击的提醒文本：相同内容不重复弹
 const stack = document.getElementById('stack');
 
 function sync() {
@@ -31,8 +30,7 @@ function sync() {
 }
 
 function addCard(kind, text) {
-  if (!text || pending.has(text)) return;         // 未点击：相同提醒不重复弹
-  pending.add(text);
+  if (!text) return;
   const card = document.createElement('div');
   card.className = 'card';
   card.dataset.text = text;
@@ -44,16 +42,15 @@ function addCard(kind, text) {
   card.appendChild(title);
   card.appendChild(body);
   card.addEventListener('click', () => {
-    pending.delete(text);
     card.remove();
     if (kind === 'push') invoke('show_window');   // 推送卡片：点击唤回主窗口
+    invoke('toast_card_clicked');                 // 闸门计数减一，恢复接收推送
     sync();
   });
   stack.appendChild(card);
-  while (stack.children.length > 6) {              // 防堆积，挤掉的条目允许再次提醒
-    const first = stack.firstElementChild;
-    pending.delete(first.dataset.text);
-    first.remove();
+  while (stack.children.length > 6) {              // 防堆积：挤掉的条目视同已处理
+    stack.firstElementChild.remove();
+    invoke('toast_card_clicked');
   }
   requestAnimationFrame(sync);
 }
