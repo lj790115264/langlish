@@ -638,7 +638,8 @@ fn main() {
             hide_toast_window,
             resize_toast_window,
             set_toast_click_through,
-            drain_toasts
+            drain_toasts,
+            toast_card_clicked
         ])
         .run(tauri::generate_context!())
         .expect("error while running langlish annotator");
