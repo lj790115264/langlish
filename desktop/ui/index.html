@@ -96,6 +96,8 @@
             line-height:1.6;padding:9px 13px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.35);
             pointer-events:none;word-break:break-word}
   #glossTip[hidden]{display:none}
+  .tok-zh{cursor:help;border-bottom:1px dotted #93a5b1;padding:0 1px}
+  .tok-zh:hover{background:#eef2f5;border-bottom-style:solid}
 </style>
 </head>
 <body>
@@ -380,7 +382,7 @@ function renderTokens(){
   const {covered, hit} = matchPhrases(TOKENS, phraseSet);
   let html = "", enCount = 0, knownCount = 0;
   TOKENS.forEach((p, idx) => {
-    if (p.type === "raw"){ html += escapeHtml(p.text); return; }
+    if (p.type === "raw"){ html += wrapGlossInRaw(p.text); return; }
     enCount++;
     const pk = covered.get(idx);
     const known = pk !== undefined || isKnownWord(p.text, vocabSet);
@@ -629,12 +631,33 @@ function glossFor(word, phraseKey){
   }
   return null;
 }
+// 中文生词包裹：把 raw 文本里的中文词（glosses value 首段）包成可悬停的 span
+// 用占位符两段式替换，避免多个释义互相嵌套/命中属性值
+function wrapGlossInRaw(text){
+  const marks = [];
+  let tmp = text;
+  let i = 0;
+  for (const [en, zh] of glossesMap) {
+    const surface = zh.split('；')[0].split(';')[0].trim();
+    if (surface.length < 2 || !tmp.includes(surface)) continue;
+    const token = '\u0000' + (i++) + '\u0000';
+    tmp = tmp.split(surface).join(token);
+    marks.push({ token, surface, en, zh });
+  }
+  if (!marks.length) return escapeHtml(text);
+  let out = escapeHtml(tmp);
+  for (const m of marks) {
+    const attr = escapeHtml(m.en + '：' + m.zh);
+    out = out.split(m.token).join('<span class="tok-zh" data-gloss="' + attr + '" data-w="' + escapeHtml(m.en) + '">' + escapeHtml(m.surface) + '</span>');
+  }
+  return out;
+}
 let glossTimer = null;
 let hoverMs = 2000;                  // 悬停释义延迟（设置页可调 0.5~10 秒，localStorage 持久化）
 const glossTip = $("#glossTip");
 function hideGlossTip(){ clearTimeout(glossTimer); glossTip.hidden = true; }
 $("#tokens").addEventListener("mouseover", e => {
-  const s = e.target.closest(".tok");
+  const s = e.target.closest(".tok, .tok-zh");
   if (!s || !s.dataset.gloss) { hideGlossTip(); return; }
   clearTimeout(glossTimer);
   glossTimer = setTimeout(() => {
@@ -650,7 +673,7 @@ $("#tokens").addEventListener("mouseover", e => {
   }, hoverMs);
 });
 $("#tokens").addEventListener("mouseout", e => {
-  if (e.target.closest(".tok")) hideGlossTip();
+  if (e.target.closest(".tok, .tok-zh")) hideGlossTip();
 });
 $("#tokens").addEventListener("scroll", hideGlossTip, true);
 

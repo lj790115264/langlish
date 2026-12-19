@@ -1,9 +1,14 @@
-﻿=== hwnd=23594848 elements=1030
+﻿=== hwnd=74123282 elements=13
+tauri.localhost/toast.html
+tauri.localhost/toast.html - Web 内容
+Agent 推送 · 点击查看窗口
+In South Korea, many young people enjoy a new 潮流 — dopamine shopping（多巴胺购物）: the…
+=== hwnd=35850688 elements=1068
 Langlish · 词库标注
 Langlish · 词库标注 - Web 内容
 Langlish · 词库标注
 Langlish · 词库标注
-已连接 vocabulary.json（1100 词 + 2 短语）
+已连接 vocabulary.json（1120 词 + 3 短语）
 选择词库文件…
 撤销
 设置
@@ -24,11 +29,15 @@ enjoy
 a
  
 new
- 潮流 — 
+ 
+潮流
+ — 
 dopamine
  
 shopping
-（多巴胺购物）: 
+（
+多巴胺
+购物）: 
 they
  
 enjoy
@@ -52,13 +61,17 @@ parody
 apps
  
 to
- 塞满 
+ 
+塞满
+ 
 virtual
  购物车：
 meals
 , 
 clothes
-, 名牌 
+, 
+名牌
+ 
 bags
 , 
 and
@@ -72,7 +85,9 @@ never
 happen
 . 
 The
- 潮流 
+ 
+潮流
+ 
 started
  
 when
@@ -92,9 +107,13 @@ most
 of
  
 her
- 收入 
+ 
+收入
+ 
 on
- 外卖, 
+ 
+外卖
+, 
 built
  
 an
@@ -104,9 +123,15 @@ app
 to
  
 track
- 假的 快递 
+ 
+假的
+ 
+快递
+ 
 and
- 打分 
+ 
+打分
+ 
 meals
  
 that
@@ -114,7 +139,9 @@ that
 do
  
 not
- 存在. 
+ 
+存在
+. 
 An
  
 IT
@@ -134,7 +161,9 @@ to
 help
  
 himself
- 忍住 
+ 
+忍住
+ 
 late-night
  
 impulse
@@ -144,15 +173,23 @@ buying
 say
  
 the
- 潮流 
+ 
+潮流
+ 
 comes
  
 from
- 疲软 的经济 
+ 
+疲软
+ 的经济 
 and
- 不平等 — 
+ 
+不平等
+ — 
 real
- 奢侈品 
+ 
+奢侈品
+ 
 is
  
 out
@@ -172,9 +209,13 @@ people
 But
  
 an
- 成瘾 
+ 
+成瘾
+ 
 scientist
- 警告：
+ 
+警告
+：
 looking
  
 at
@@ -200,18 +241,22 @@ stronger
 and
  
 real
- 渴望 
+ 
+渴望
+ 
 may
  
 grow
 .
 清空文本
-本文 99 个英文词 · 认识 86 · 生词 13
-我的词库（1100 词 · 2 短语）
+本文 99 个英文词 · 认识 90 · 生词 9
+我的词库（1120 词 · 3 短语）
 输入单词后回车…
 添加
 在词库中搜索…
 a
+×
+abandoned
 ×
 able
 ×
@@ -324,6 +369,8 @@ arrived
 art
 ×
 as
+×
+ask
 ×
 asked
 ×
@@ -477,6 +524,8 @@ but
 ×
 buy
 ×
+buying
+×
 by
 ×
 cache
@@ -611,6 +660,8 @@ consonant
 ×
 contain
 ×
+continue
+×
 continued
 ×
 control
@@ -648,6 +699,8 @@ cow
 cows
 ×
 create
+×
+creating
 ×
 cried
 ×
@@ -723,6 +776,8 @@ do
 ×
 doctor
 ×
+documents
+×
 does
 ×
 doesn't
@@ -766,6 +821,8 @@ early
 ears
 ×
 earth
+×
+easier
 ×
 east
 ×
@@ -812,6 +869,8 @@ enough
 entered
 ×
 entire
+×
+environment
 ×
 equal
 ×
@@ -901,8 +960,6 @@ feet
 ×
 fell
 ×
-felt
-×
 few
 ×
 field
@@ -920,6 +977,8 @@ finally
 find
 ×
 fine
+×
+fined
 ×
 fingers
 ×
@@ -995,27 +1054,11 @@ fun
 ×
 fund
 ×
-funny
-×
-game
-×
-garden
-×
-gas
-×
-general
-×
-get
-×
-girl
-×
-give
-×
-— 短语（2）—
-… 共 1102 条，请继续输入以过滤
+— 短语（3）—
+… 共 1123 条，请继续输入以过滤
 导入词表
 导出词库
 清空词库
 词库保存在 vocabulary.json（桌面版自动写盘，words + phrases 双数组）；langlish skill 读取同一文件生成「中英混合」回复。 种子词表：美国小学分级标准（Dolch 220 + 名词 + Fry 1000）。输入含空格即按短语入库。
-=== hwnd=17105748 elements=0
-=== hwnd=86705644 elements=0
+=== hwnd=11469976 elements=0
+=== hwnd=157813598 elements=0

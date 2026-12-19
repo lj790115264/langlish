@@ -1,0 +1,24 @@
+{
+  "text": "【BBC News · 2026-12-15】Teesside 病人 would rather wait in A&E than use 'AI Emma'\n原文：https://www.bbc.com/news/articles/cq1mdy1evdrko\n\n一位 local 议员说，居民们 would rather wait in A&E than deal with 一个 GP surgery 的 AI 虚拟前台。\n\nTeesside 的多家 GP practice 引入了 Enhanced Medical Management Assistant（Emma）——它能快速 answer calls，还能 hold 住一段对话来为 GP 收集信息，让人不用经历“烦躁的 phone wait”。\n\n议员 Ceri Cawley 说，这套技术对居民来说并不总是那么好用，导致很多人 give up，直接 head to 紧急护理中心或 hospital。Redcar 的 Bentley Medical Practice 的 GP 合伙人们为病人遇到的困难道歉，并表示正在“making changes where needed”。\n\nCawley 本月初在 Middlesbrough 的一次 Tees Valley 联合健康监督委员会会议上 raised 了这个问题，还说自己作为病人有过亲身经历。她回忆说，有一次连打四个电话，都没能“get past” AI Emma，最后 ending up 只好给 practice 发邮件；另一次总算 got through to 一个真人前台，却排在 **queue** 第 13 位，waited 44 分钟。\n\n“How many 病人在那之前就 gave up 了？”她说。“病人一直告诉我的是：他们 give up、嫌麻烦，现在直接 go 急诊——因为至少在那里他们能 get seen。”“他们宁愿 sit 在 A&E，也不愿去试 AI Emma。”\n\n她还担心老年和残障居民用起来不方便——很多人不知道 how to speak to AI。\n\n【“原地打转”】\n一位不愿具名的病人说，她丈夫 received 一条短信，是他们 surgery 发来的，说有一条 message 在等他。她 called 过去，Emma answered，问她这条 message 是关于什么、哪位 doctor 发的——这两个问题她都答不上来。\n\n“我们一直 round and round 地绕圈子。大约 10 分钟后我挂了电话。”\n\n她说从那以后，她丈夫干脆去 walk-in centre，因为他不喜欢 phoning。她把这个虚拟助手 described 成“真的很糟”——尽管理解技术有其必要，但人们需要“that personal touch”。\n\n“电脑怎么能 **empathise** 你的感受？它们没有任何感受，所以它们 don't really 知道一个人 inside 是什么样子。”\n\n【“正面反馈”】\nBentley Medical Practice 说，AI system 引入前，每天有 200 个 calls 被 **abandoned**，现在这个数字是零。诊所还说 received 了 95% 的正面反馈，许多病人觉得这个 system 用起来 easier 了。需要当天预约的病人仍然可以被 put through 到真人前台；诊所还请 Healthwatch 帮忙了解病人体验，并找出还能改进的地方。\n\n东北和北坎布里亚 ICB 的服务采购主任 Craig Blair 说：“各 GP practice 用什么运营 models，不由 ICB 决定——这是 practice 自己的事。”“我们建议有顾虑的人去和 practice team 聊聊。”“每个电话里都可以 ask 转接到真人。”\n\n（Local Democracy Reporting Service 补充报道。）",
+  "glosses": {
+    "a&e": "Accident & Emergency＝医院急诊室",
+    "gp": "General Practitioner＝全科医生（家庭医生）",
+    "surgery": "熟词僻义：诊所（医生执业点，不是手术）",
+    "practice": "熟词僻义：诊所/执业点（不是练习）",
+    "deal with": "应付；打交道",
+    "give up": "放弃",
+    "gave up": "放弃（give up 的过去式）",
+    "head to": "前往（head 熟词僻义）",
+    "get past": "通过；越过（这里指没法绕过 AI 接到真人）",
+    "got through to": "（电话）终于接通到",
+    "ending up": "到头来；最后落得",
+    "get seen": "得到接诊（被医生看诊）",
+    "walk-in centre": "免预约诊所（walk in＝走进去就能看）",
+    "personal touch": "人情味；人与人的温度（touch 熟词僻义）",
+    "queue": "队伍；电话排队",
+    "empathise": "共情；感同身受",
+    "abandoned": "被中途挂断（打来的人放弃等待）",
+    "put through": "（电话）转接到（人工/某人）",
+    "icb": "Integrated Care Board，NHS 的地方医疗整合委员会"
+  }
+}
