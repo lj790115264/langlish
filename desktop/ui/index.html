@@ -72,6 +72,18 @@
   .exit-card{background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(56,72,84,.28);
              padding:26px 30px 22px;width:min(360px,88vw);text-align:center}
   .exit-card h3{margin:0 0 8px;font-size:16px;color:#33414d}
+  .settings-card{background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(56,72,84,.28);padding:22px 26px;width:min(340px,88vw)}
+  .settings-card h3{margin:0 0 16px;font-size:15px;color:#33414d}
+  .setting-row{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+  .setting-row label{font-size:13px;color:#55606a;flex:1}
+  .setting-row input[type=number]{width:76px;border:1px solid #d6dde2;border-radius:6px;padding:6px 8px;font-size:13px;text-align:right}
+  .setting-row .unit{font-size:12.5px;color:#84939f}
+  .settings-actions{display:flex;gap:10px;margin-top:4px}
+  .settings-actions button{flex:1;border-radius:8px;padding:8px 0;font-size:13px;border:none;cursor:pointer}
+  #settingsSave{background:#93a5b1;color:#fff}
+  #settingsSave:hover{background:#8498a6}
+  #settingsClose{background:#fff;color:#66717c;border:1px solid #d6dde2}
+  #settingsClose:hover{background:#f2f5f7}
   .exit-card p{margin:0 0 18px;font-size:13px;color:#7c8894;line-height:1.7}
   .exit-card p b{color:#5c6d7a}
   .exit-actions{display:flex;gap:10px}
@@ -93,6 +105,7 @@
   <button id="btnPick">选择词库文件…</button>
   <button id="btnUndo" disabled>撤销</button>
   <span id="saveStatus"></span>
+  <button id="btnSettings" title="悬停释义延迟等设置">设置</button>
 </header>
 <div id="demoBanner" hidden>演示模式（?demo=1）：使用内存词库，不读写磁盘文件。</div>
 <main>
@@ -126,6 +139,20 @@
     <div class="exit-actions">
       <button id="exitHide">隐藏到后台</button>
       <button id="exitQuit">直接退出</button>
+    </div>
+  </div>
+</div>
+<div id="settingsModal" hidden>
+  <div class="settings-card">
+    <h3>设置</h3>
+    <div class="setting-row">
+      <label for="hoverSec">悬停释义延迟</label>
+      <input type="number" id="hoverSec" min="0.5" max="10" step="0.5" value="2">
+      <span class="unit">秒</span>
+    </div>
+    <div class="settings-actions">
+      <button id="settingsSave">保存</button>
+      <button id="settingsClose">关闭</button>
     </div>
   </div>
 </div>
@@ -603,6 +630,7 @@ function glossFor(word, phraseKey){
   return null;
 }
 let glossTimer = null;
+let hoverMs = 2000;                  // 悬停释义延迟（设置页可调 0.5~10 秒，localStorage 持久化）
 const glossTip = $("#glossTip");
 function hideGlossTip(){ clearTimeout(glossTimer); glossTip.hidden = true; }
 $("#tokens").addEventListener("mouseover", e => {
@@ -619,7 +647,7 @@ $("#tokens").addEventListener("mouseover", e => {
     if (y < 8) y = r.bottom + 8;
     glossTip.style.left = x + "px";
     glossTip.style.top = y + "px";
-  }, 3000);
+  }, hoverMs);
 });
 $("#tokens").addEventListener("mouseout", e => {
   if (e.target.closest(".tok")) hideGlossTip();
@@ -658,7 +686,33 @@ async function pollAppEvents(){
 }
 
 /* ---------- 启动 ---------- */
+/* ---------- 设置（右上角按钮，localStorage 持久化） ---------- */
+function loadSettings(){
+  try {
+    const s = JSON.parse(localStorage.getItem("langlishSettings") ?? "{}");
+    if (Number.isFinite(s.hoverMs) && s.hoverMs >= 500 && s.hoverMs <= 10000) hoverMs = s.hoverMs;
+  } catch (_) {}
+}
+function initSettings(){
+  $("#btnSettings").addEventListener("click", () => {
+    $("#hoverSec").value = String(hoverMs / 1000);
+    $("#settingsModal").hidden = false;
+  });
+  $("#settingsSave").addEventListener("click", () => {
+    const sec = parseFloat($("#hoverSec").value);
+    if (!(sec >= 0.5 && sec <= 10)) { toast("延迟需在 0.5 ~ 10 秒之间", 2000); return; }
+    hoverMs = Math.round(sec * 1000);
+    try { localStorage.setItem("langlishSettings", JSON.stringify({ hoverMs })); } catch (_) {}
+    $("#settingsModal").hidden = true;
+    toast(`已保存：悬停 ${hoverMs / 1000} 秒后显示释义`, 1800);
+  });
+  $("#settingsClose").addEventListener("click", () => { $("#settingsModal").hidden = true; });
+  $("#settingsModal").addEventListener("click", e => { if (e.target.id === "settingsModal") $("#settingsModal").hidden = true; });
+}
+
 (async function init(){
+  loadSettings();
+  initSettings();
   if (DEMO){
     $("#demoBanner").hidden = false;
     vocabSet = new Set(DEMO_WORDS);

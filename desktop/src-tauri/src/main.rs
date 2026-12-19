@@ -77,6 +77,13 @@ fn config_path(app: &tauri::AppHandle) -> PathBuf {
     dir.join("config.json")
 }
 
+// 最近一次 /push 的持久化（text + glosses）：应用重启后自动恢复到标注区
+fn last_push_path(app: &tauri::AppHandle) -> PathBuf {
+    let dir = app.path().app_data_dir().expect("app data dir unavailable");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("last-push.json")
+}
+
 fn load_config(app: &tauri::AppHandle) -> Option<Config> {
     let text = fs::read_to_string(config_path(app)).ok()?;
     serde_json::from_str(&text).ok()
@@ -389,7 +396,13 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
                                 }
                             }
                         }
-                    use tauri::Emitter;
+                        // 持久化本次推送（重启后自动恢复到标注区）
+                        let persist = serde_json::json!({"text": text, "glosses": parsed.as_ref().and_then(|v| v.get("glosses")).cloned().unwrap_or(serde_json::json!({}))});
+                        let _ = fs::write(
+                            last_push_path(app),
+                            serde_json::to_string(&persist).unwrap_or_default().as_bytes(),
+                        );
+                        use tauri::Emitter;
                     if let Some(main) = app.get_webview_window("main") {
                         let _ = main.emit("push-text", text.clone());
                     }
@@ -841,6 +854,28 @@ fn main() {
             app.manage(ToastQueue(Mutex::new(std::collections::VecDeque::new())));
             app.manage(AppEvents(Mutex::new(std::collections::VecDeque::new())));
             app.manage(Glosses(Mutex::new(std::collections::HashMap::new())));
+            // 恢复上一次推送内容（标注区是会话态；重启后由 CLI 持久化文件自动还原）
+            let lp = last_push_path(app.handle());
+            if let Ok(s) = fs::read_to_string(&lp) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+                    let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                    if !text.is_empty() {
+                        if let Ok(mut map) = app.state::<Glosses>().0.lock() {
+                            map.clear();
+                            if let Some(g) = v.get("glosses").and_then(|g| g.as_object()) {
+                                for (k, val) in g {
+                                    if let Some(sv) = val.as_str() {
+                                        map.insert(k.trim().to_lowercase(), sv.trim().to_string());
+                                    }
+                                }
+                            }
+                        }
+                        if let Ok(mut q) = app.state::<AppEvents>().0.lock() {
+                            q.push_back(serde_json::json!({"type": "push-text", "text": text}));
+                        }
+                    }
+                }
+            }
             // 主线程预建隐藏的桌面 toast 小窗（右下角提醒用），随应用常驻
             let _ = tauri::WebviewWindowBuilder::new(
                 app,
