@@ -61,6 +61,9 @@ struct PendingToasts {
     last_text: Mutex<String>,
 }
 
+// 当前推送文本的词语语境释义（AI 随 /push 一起传入，悬停浮窗用；每次推送整体替换）
+struct Glosses(Mutex<std::collections::HashMap<String, String>>);
+
 // CLI 接口 → toast 小窗 的提醒队列：toast 页面每 400ms 拉取一次（拉取模型，不依赖事件系统）
 struct ToastQueue(Mutex<std::collections::VecDeque<serde_json::Value>>);
 
@@ -211,9 +214,12 @@ fn hide_toast_window(app: tauri::AppHandle) {
 }
 
 // ---------- CLI 接口（仅监听 127.0.0.1，供本机 agent / 脚本调用） ----------
-// GET  /ping  → 探测应用是否在运行
-// POST /push  → 文本送入主窗口标注区（等效粘贴）+ 桌面 toast 确认
-// POST /notify→ Windows 桌面右下角 toast 提醒（独立小窗，主窗口状态无关）
+// GET  /ping   → 探测应用是否在运行
+// GET  /vocab  → 当前词库 words+phrases（供 agent 会话中直接查看标注状态）
+// POST /push   → 文本送入主窗口标注区（等效粘贴）+ 桌面 toast 确认
+// POST /words  → 单词/短语并入词库（agent 代用户标注），前端自动重载
+// POST /words/remove → 从词库移除单词/短语（标错反悔），前端自动重载
+// POST /notify → Windows 桌面右下角 toast 提醒（独立小窗，主窗口状态无关）
 // body 解码：UTF-8 优先，失败回退 GBK（中文 Windows 控制台常见）
 
 fn decode_body(bytes: &[u8]) -> String {
@@ -224,6 +230,34 @@ fn decode_body(bytes: &[u8]) -> String {
             cow.trim().to_string()
         }
     }
+}
+
+fn json_err(msg: &str) -> String {
+    serde_json::json!({ "ok": false, "error": msg }).to_string()
+}
+
+// /words body 解析：JSON {"words":[...],"phrases":[...]} 优先；
+// 纯文本则按空白切词（短语请走 JSON 的 phrases 字段）
+fn parse_annotate_body(body: &str) -> (Vec<String>, Vec<String>) {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+        if v.is_object() {
+            let get_list = |key: &str| -> Vec<String> {
+                v.get(key)
+                    .and_then(|x| x.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .map(|i| i.as_str().unwrap_or_default().to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            return (get_list("words"), get_list("phrases"));
+        }
+    }
+    (
+        body.split_whitespace().map(|s| s.to_string()).collect(),
+        Vec::new(),
+    )
 }
 
 fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -307,38 +341,69 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
             "{\"ok\":true,\"service\":\"langlish-cli\"}".to_string(),
         ),
         ("POST", "/push") => {
-            let text = decode_body(&body_bytes);
-            if text.is_empty() {
+            let decoded = decode_body(&body_bytes);
+            if decoded.is_empty() {
                 (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
             } else {
-                // 闸门：有未点击的提醒卡片时拒绝新推送，让用户先处理
-                let pending = app
-                    .state::<PendingToasts>()
-                    .count
-                    .lock()
-                    .map(|c| *c)
-                    .unwrap_or(0);
-                if pending >= 1 {
-                    (
-                        409,
-                        "Conflict",
-                        "{\"ok\":false,\"error\":\"有未点击的提醒卡片，请先点击处理后再推送\"}".to_string(),
-                    )
+                // JSON 模式：{"text": "...", "glosses": {"word": "语境中文义", ...}}；
+                // 其余一律按纯文本处理（兼容旧用法，且会清掉上一批释义）
+                let parsed = serde_json::from_str::<serde_json::Value>(&decoded)
+                    .ok()
+                    .filter(|v| v.get("text").and_then(|t| t.as_str()).is_some());
+                let text = match &parsed {
+                    Some(v) => v["text"].as_str().unwrap_or("").to_string(),
+                    None => decoded.clone(),
+                };
+                if text.is_empty() {
+                    (400, "Bad Request", "{\"ok\":false,\"error\":\"empty text\"}".to_string())
                 } else {
-                    use tauri::Emitter;
-                    if let Some(main) = app.get_webview_window("main") {
-                        let _ = main.emit("push-text", text.clone());
-                    }
-                    if let Some(toast) = ensure_toast_window(app) {
-                        let _ = toast.set_ignore_cursor_events(false);
-                        if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
-                            q.push_back(serde_json::json!({"kind": "push", "text": text}));
+                    // 闸门：有未点击的提醒卡片时拒绝新推送，让用户先处理
+                    let pending = app
+                        .state::<PendingToasts>()
+                        .count
+                        .lock()
+                        .map(|c| *c)
+                        .unwrap_or(0);
+                    if pending >= 1 {
+                        (
+                            409,
+                            "Conflict",
+                            "{\"ok\":false,\"error\":\"有未点击的提醒卡片，请先点击处理后再推送\"}".to_string(),
+                        )
+                    } else {
+                        let mut gloss_count = 0usize;
+                        if let Some(v) = &parsed {
+                            if let Some(g) = v.get("glosses").and_then(|g| g.as_object()) {
+                                if let Ok(mut map) = app.state::<Glosses>().0.lock() {
+                                    map.clear();
+                                    for (k, val) in g {
+                                        if let Some(s) = val.as_str() {
+                                            map.insert(k.trim().to_lowercase(), s.trim().to_string());
+                                        }
+                                    }
+                                    gloss_count = map.len();
+                                }
+                            }
                         }
-                        position_toast(app);
-                        let _ = toast.show();
+                        use tauri::Emitter;
+                        if let Some(main) = app.get_webview_window("main") {
+                            let _ = main.emit("push-text", text.clone());
+                        }
+                        if let Some(toast) = ensure_toast_window(app) {
+                            let _ = toast.set_ignore_cursor_events(false);
+                            if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
+                                q.push_back(serde_json::json!({"kind": "push", "text": text}));
+                            }
+                            position_toast(app);
+                            let _ = toast.show();
+                        }
+                        bump_pending(app, 1);
+                        (
+                            200,
+                            "OK",
+                            format!("{{\"ok\":true,\"action\":\"pushed\",\"glosses\":{gloss_count}}}"),
+                        )
                     }
-                    bump_pending(app, 1);
-                    (200, "OK", "{\"ok\":true,\"action\":\"pushed\"}".to_string())
                 }
             }
         }
@@ -376,10 +441,160 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
                 }
             }
         }
+        ("GET", "/vocab") => {
+            // agent 在会话中直接查看当前词库（words + phrases）
+            match vocab_file_path(&app.state::<AppState>()) {
+                Err(e) => (400, "Bad Request", json_err(&e)),
+                Ok(path) => match fs::read_to_string(&path) {
+                    Err(e) => (
+                        500,
+                        "Internal Server Error",
+                        json_err(&format!("读取 {path} 失败: {e}")),
+                    ),
+                    Ok(text) => match parse_doc(&text) {
+                        Err(e) => (500, "Internal Server Error", json_err(&e)),
+                        Ok(doc) => (
+                            200,
+                            "OK",
+                            serde_json::json!({
+                                "ok": true,
+                                "path": path,
+                                "count": {"words": doc.words.len(), "phrases": doc.phrases.len()},
+                                "words": doc.words,
+                                "phrases": doc.phrases
+                            })
+                            .to_string(),
+                        ),
+                    },
+                },
+            }
+        }
+        ("POST", "/words") => {
+            // agent 代用户标注：单词/短语并入词库（等效点击学会），随后通知前端重载
+            let body = decode_body(&body_bytes);
+            if body.is_empty() {
+                (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
+            } else {
+                match vocab_file_path(&app.state::<AppState>()) {
+                    Err(e) => (400, "Bad Request", json_err(&e)),
+                    Ok(path) => match fs::read_to_string(&path)
+                        .map_err(|e| format!("读取 {path} 失败: {e}"))
+                        .and_then(|t| parse_doc(&t))
+                    {
+                        Err(e) => (500, "Internal Server Error", json_err(&e)),
+                        Ok(doc) => {
+                            let (raw_words, raw_phrases) = parse_annotate_body(&body);
+                            let input_count = raw_words.len() + raw_phrases.len();
+                            let words = normalize_words(raw_words);
+                            let phrases = normalize_phrases(raw_phrases);
+                            let norm_count = words.len() + phrases.len();
+                            let ex_w: std::collections::HashSet<String> =
+                                normalize_words(doc.words.clone()).into_iter().collect();
+                            let ex_p: std::collections::HashSet<String> =
+                                normalize_phrases(doc.phrases.clone()).into_iter().collect();
+                            let added_w: Vec<String> =
+                                words.iter().filter(|w| !ex_w.contains(*w)).cloned().collect();
+                            let added_p: Vec<String> =
+                                phrases.iter().filter(|p| !ex_p.contains(*p)).cloned().collect();
+                            let already =
+                                (words.len() - added_w.len()) + (phrases.len() - added_p.len());
+                            let invalid = input_count.saturating_sub(norm_count);
+                            let mut doc = doc;
+                            let total_w = doc.words.len() + added_w.len();
+                            let total_p = doc.phrases.len() + added_p.len();
+                            doc.words.extend(added_w.iter().cloned());
+                            doc.phrases.extend(added_p.iter().cloned());
+                            match serialize_doc(doc.words, doc.phrases) {
+                                Err(e) => (500, "Internal Server Error", json_err(&e)),
+                                Ok(out) => match atomic_write(&path, &out) {
+                                    Err(e) => (500, "Internal Server Error", json_err(&e)),
+                                    Ok(()) => {
+                                        use tauri::Emitter;
+                                        if let Some(main) = app.get_webview_window("main") {
+                                            let _ =
+                                                main.emit("vocab-changed", serde_json::json!({"from": "cli"}));
+                                        }
+                                        (
+                                            200,
+                                            "OK",
+                                            serde_json::json!({
+                                                "ok": true,
+                                                "action": "annotated",
+                                                "added": {"words": added_w, "phrases": added_p},
+                                                "already": already,
+                                                "invalid": invalid,
+                                                "total": {"words": total_w, "phrases": total_p}
+                                            })
+                                            .to_string(),
+                                        )
+                                    }
+                                },
+                            }
+                        }
+                    },
+                }
+            }
+        }
+        ("POST", "/words/remove") => {
+            // 反向操作：从词库移除单词/短语（标错反悔用），同样通知前端重载
+            let body = decode_body(&body_bytes);
+            if body.is_empty() {
+                (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
+            } else {
+                match vocab_file_path(&app.state::<AppState>()) {
+                    Err(e) => (400, "Bad Request", json_err(&e)),
+                    Ok(path) => match fs::read_to_string(&path)
+                        .map_err(|e| format!("读取 {path} 失败: {e}"))
+                        .and_then(|t| parse_doc(&t))
+                    {
+                        Err(e) => (500, "Internal Server Error", json_err(&e)),
+                        Ok(mut doc) => {
+                            let (raw_words, raw_phrases) = parse_annotate_body(&body);
+                            let wset: std::collections::HashSet<String> =
+                                normalize_words(raw_words).into_iter().collect();
+                            let pset: std::collections::HashSet<String> =
+                                normalize_phrases(raw_phrases).into_iter().collect();
+                            let before_w = doc.words.len();
+                            let before_p = doc.phrases.len();
+                            doc.words.retain(|w| !wset.contains(w));
+                            doc.phrases.retain(|p| !pset.contains(p));
+                            let removed_w = before_w - doc.words.len();
+                            let removed_p = before_p - doc.phrases.len();
+                            let total_w = doc.words.len();
+                            let total_p = doc.phrases.len();
+                            match serialize_doc(doc.words, doc.phrases) {
+                                Err(e) => (500, "Internal Server Error", json_err(&e)),
+                                Ok(out) => match atomic_write(&path, &out) {
+                                    Err(e) => (500, "Internal Server Error", json_err(&e)),
+                                    Ok(()) => {
+                                        use tauri::Emitter;
+                                        if let Some(main) = app.get_webview_window("main") {
+                                            let _ =
+                                                main.emit("vocab-changed", serde_json::json!({"from": "cli"}));
+                                        }
+                                        (
+                                            200,
+                                            "OK",
+                                            serde_json::json!({
+                                                "ok": true,
+                                                "action": "removed",
+                                                "removed": {"words": removed_w, "phrases": removed_p},
+                                                "total": {"words": total_w, "phrases": total_p}
+                                            })
+                                            .to_string(),
+                                        )
+                                    }
+                                },
+                            }
+                        }
+                    },
+                }
+            }
+        }
         _ => (
             404,
             "Not Found",
-            "{\"ok\":false,\"error\":\"use GET /ping, POST /push or POST /notify\"}".to_string(),
+            "{\"ok\":false,\"error\":\"use GET /ping, GET /vocab, POST /push, POST /words or POST /notify\"}".to_string(),
         ),
     };
     let resp = format!(
@@ -450,6 +665,13 @@ fn set_toast_click_through(app: tauri::AppHandle, ignore: bool) {
 fn drain_toasts(state: tauri::State<ToastQueue>) -> Result<Vec<serde_json::Value>, String> {
     let mut q = state.0.lock().map_err(|e| e.to_string())?;
     Ok(q.drain(..).collect())
+}
+
+// 前端推送落地后拉取当前批次的词语语境释义（悬停浮窗数据源）
+#[tauri::command]
+fn get_glosses(state: tauri::State<Glosses>) -> Result<serde_json::Value, String> {
+    let map = state.0.lock().map_err(|e| e.to_string())?;
+    serde_json::to_value(&*map).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -597,6 +819,7 @@ fn main() {
                 last_text: Mutex::new(String::new()),
             });
             app.manage(ToastQueue(Mutex::new(std::collections::VecDeque::new())));
+            app.manage(Glosses(Mutex::new(std::collections::HashMap::new())));
             // 主线程预建隐藏的桌面 toast 小窗（右下角提醒用），随应用常驻
             let _ = tauri::WebviewWindowBuilder::new(
                 app,
@@ -647,7 +870,8 @@ fn main() {
             resize_toast_window,
             set_toast_click_through,
             drain_toasts,
-            toast_card_clicked
+            toast_card_clicked,
+            get_glosses
         ])
         .run(tauri::generate_context!())
         .expect("error while running langlish annotator");

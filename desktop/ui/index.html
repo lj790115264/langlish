@@ -80,6 +80,10 @@
   #exitHide:hover{background:#8498a6}
   #exitQuit{background:#fff;color:#66717c;border:1px solid #d6dde2}
   #exitQuit:hover{background:#f2f5f7;border-color:#c3ccd3}
+  #glossTip{position:fixed;z-index:70;max-width:300px;background:#33414d;color:#eef2f5;font-size:12.5px;
+            line-height:1.6;padding:9px 13px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.35);
+            pointer-events:none;word-break:break-word}
+  #glossTip[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -94,7 +98,7 @@
 <main>
   <section class="card" id="annoCard">
     <div id="pasteZone">把 AI 回复（或任意文本）<b>粘贴</b>到这里<br>
-      英文单词会变成可点击 · 绿色 = 认识 · 左键点击 = 标注 / 取消 · 右键单词 = 复制 · Ctrl+Z 撤销</div>
+      英文单词会变成可点击 · 绿色 = 认识 · 左键点击 = 标注 / 取消 · 右键单词 = 复制 · 悬停 3 秒 = 语境释义 · Ctrl+Z 撤销</div>
     <div id="tokens" hidden></div>
     <div id="annoBar">
       <button id="btnClear">清空文本</button>
@@ -125,6 +129,7 @@
     </div>
   </div>
 </div>
+<div id="glossTip" hidden></div>
 <div id="toast"></div>
 
 <script>
@@ -357,7 +362,9 @@ function renderTokens(){
                 (pk ? " phrase" : "") +
                 (addedMark ? " added" : "");
     const dp = pk ? ` data-p="${escapeHtml(pk)}"` : "";
-    html += `<span class="${cls}" data-w="${escapeHtml(p.text)}"${dp}>${escapeHtml(p.text)}</span>`;
+    const gl = glossFor(p.text, pk);
+    const dg = gl ? ` data-gloss="${escapeHtml(gl)}"` : "";
+    html += `<span class="${cls}" data-w="${escapeHtml(p.text)}"${dp}${dg}>${escapeHtml(p.text)}</span>`;
   });
   cont.innerHTML = html; cont.scrollTop = keepScroll;
   cont.hidden = false; $("#pasteZone").hidden = true;
@@ -397,6 +404,7 @@ function setTokens(text){
   TOKENS = tokenizeText(text);
   sessionAdded = new Set();        // 新文本重新计数
   sessionAddedPhrases = new Set();
+  if (typeof hideGlossTip === "function") hideGlossTip();
   renderTokens();
 }
 
@@ -583,9 +591,24 @@ async function copyText(text) {
 
 async function initCliBridge(){
   const { listen } = window.__TAURI__.event;
-  await listen("push-text", e => {
+  await listen("push-text", async e => {
     const text = String(e.payload ?? "");
-    if (text) setTokens(text);
+    if (!text) return;
+    setTokens(text);
+    // 拉取本批词语语境释义（AI 随 /push 传入），渲染悬停浮窗数据
+    try {
+      const g = await invoke("get_glosses");
+      glossesMap = new Map(Object.entries(g ?? {}));
+      renderTokens();
+    } catch (_) {}
+  });
+  // CLI 端标注（POST /words）后词库文件已变：先落盘本地未保存的点击，再重载，
+  // 避免陈旧内存词库在下次保存时整体覆盖掉 CLI 新增的词
+  await listen("vocab-changed", async () => {
+    try {
+      if (saveTimer) await saveNow();
+      await loadVocab();
+    } catch (_) {}
   });
 }
 
