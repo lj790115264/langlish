@@ -1,3 +1,0 @@
-﻿edits=2
-name=[输入单词后回车…] value=[]
-name=[在词库中搜索…] value=[]

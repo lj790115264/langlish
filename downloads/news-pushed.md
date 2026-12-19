@@ -15,3 +15,4 @@
 
 ## 2026-12-19（周六，用户当场明确要求的手动推送）
 - BBC — Trump closes G20 summit: Putin wants a deal, but Zelensky does not（G20 迈阿密峰会收官；Putin 视频现身、Burnham AI guardrails 警告、Trump-Xi 晚宴芯片议题、Tripp Accords 与关税；混合翻译 + 18 条 glosses 推送；https://www.bbc.com/news/articles/cqkgr5yeze9po；文章日期 2026-12-16；推送文件 downloads/push-g20-bbc.json）
+- ~16:10 BBC — Why whimsical Christmas is a top decor trend this year（圣诞装饰趋势：Pinterest 搜索涨 800%、John Lewis 挂球抢空、Etsy 同比涨 110%；混合翻译 + 14 条 glosses 推送；https://www.bbc.com/news/articles/cjdx1py4dx2go；文章日期 2026-12-18；推送文件 downloads/push-xmas-bbc.json；周六手动覆盖推送）

@@ -10,7 +10,8 @@
           border-left: 4px solid #93a5b1; border-radius: 10px;
           box-shadow: 0 8px 24px rgba(56, 72, 84, .30);
           padding: 10px 14px; font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-          font-size: 13px; color: #33414d; cursor: pointer; word-break: break-word; }
+          font-size: 13px; color: #33414d; cursor: pointer; word-break: break-word;
+          max-height: 150px; overflow: hidden; }
   .card:hover { border-color: #b9c6cf; }
   .card .t { font-weight: 600; font-size: 11.5px; color: #84939f; margin-bottom: 4px; letter-spacing: .5px; }
 </style>
@@ -42,7 +43,8 @@ function addCard(kind, text) {
   title.className = 't';
   title.textContent = kind === 'push' ? 'Agent 推送 · 点击查看窗口' : '提醒 · 点击关闭';
   const body = document.createElement('div');
-  body.textContent = text;
+  const shown = text.length > 80 ? text.slice(0, 80) + '…' : text;   // 长文截断，防弹窗过大
+  body.textContent = shown;
   card.appendChild(title);
   card.appendChild(body);
   card.addEventListener('click', () => {
