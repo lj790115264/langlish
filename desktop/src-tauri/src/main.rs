@@ -67,6 +67,10 @@ struct Glosses(Mutex<std::collections::HashMap<String, String>>);
 // CLI 接口 → toast 小窗 的提醒队列：toast 页面每 400ms 拉取一次（拉取模型，不依赖事件系统）
 struct ToastQueue(Mutex<std::collections::VecDeque<serde_json::Value>>);
 
+// CLI 接口 → 主窗口 的应用事件队列（push 文本 / 词库重载）：主窗口同样 400ms 轮询拉取
+// （事件系统对多 webview 投递不可靠，跨窗口通知一律走队列轮询）
+struct AppEvents(Mutex<std::collections::VecDeque<serde_json::Value>>);
+
 fn config_path(app: &tauri::AppHandle) -> PathBuf {
     let dir = app.path().app_data_dir().expect("app data dir unavailable");
     let _ = fs::create_dir_all(&dir);
@@ -385,19 +389,22 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
                                 }
                             }
                         }
-                        use tauri::Emitter;
-                        if let Some(main) = app.get_webview_window("main") {
-                            let _ = main.emit("push-text", text.clone());
+                    use tauri::Emitter;
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.emit("push-text", text.clone());
+                    }
+                    if let Some(toast) = ensure_toast_window(app) {
+                        let _ = toast.set_ignore_cursor_events(false);
+                        if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
+                            q.push_back(serde_json::json!({"kind": "push", "text": text}));
                         }
-                        if let Some(toast) = ensure_toast_window(app) {
-                            let _ = toast.set_ignore_cursor_events(false);
-                            if let Ok(mut q) = app.state::<ToastQueue>().0.lock() {
-                                q.push_back(serde_json::json!({"kind": "push", "text": text}));
-                            }
-                            position_toast(app);
-                            let _ = toast.show();
-                        }
-                        bump_pending(app, 1);
+                        position_toast(app);
+                        let _ = toast.show();
+                    }
+                    if let Ok(mut q) = app.state::<AppEvents>().0.lock() {
+                        q.push_back(serde_json::json!({"type": "push-text", "text": text}));
+                    }
+                    bump_pending(app, 1);
                         (
                             200,
                             "OK",
@@ -513,6 +520,9 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
                                         if let Some(main) = app.get_webview_window("main") {
                                             let _ =
                                                 main.emit("vocab-changed", serde_json::json!({"from": "cli"}));
+                                                if let Ok(mut q) = app.state::<AppEvents>().0.lock() {
+                                                    q.push_back(serde_json::json!({"type": "vocab-changed"}));
+                                                }
                                         }
                                         (
                                             200,
@@ -571,6 +581,9 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
                                         if let Some(main) = app.get_webview_window("main") {
                                             let _ =
                                                 main.emit("vocab-changed", serde_json::json!({"from": "cli"}));
+                                                if let Ok(mut q) = app.state::<AppEvents>().0.lock() {
+                                                    q.push_back(serde_json::json!({"type": "vocab-changed"}));
+                                                }
                                         }
                                         (
                                             200,
@@ -663,6 +676,13 @@ fn set_toast_click_through(app: tauri::AppHandle, ignore: bool) {
 // toast 页面轮询拉取待展示的提醒（事件系统对第二 webview 不可靠，改用拉取模型）
 #[tauri::command]
 fn drain_toasts(state: tauri::State<ToastQueue>) -> Result<Vec<serde_json::Value>, String> {
+    let mut q = state.0.lock().map_err(|e| e.to_string())?;
+    Ok(q.drain(..).collect())
+}
+
+// 主窗口轮询拉取应用事件（push 文本 / 词库重载）
+#[tauri::command]
+fn drain_app_events(state: tauri::State<AppEvents>) -> Result<Vec<serde_json::Value>, String> {
     let mut q = state.0.lock().map_err(|e| e.to_string())?;
     Ok(q.drain(..).collect())
 }
@@ -819,6 +839,7 @@ fn main() {
                 last_text: Mutex::new(String::new()),
             });
             app.manage(ToastQueue(Mutex::new(std::collections::VecDeque::new())));
+            app.manage(AppEvents(Mutex::new(std::collections::VecDeque::new())));
             app.manage(Glosses(Mutex::new(std::collections::HashMap::new())));
             // 主线程预建隐藏的桌面 toast 小窗（右下角提醒用），随应用常驻
             let _ = tauri::WebviewWindowBuilder::new(
@@ -870,6 +891,7 @@ fn main() {
             resize_toast_window,
             set_toast_click_through,
             drain_toasts,
+            drain_app_events,
             toast_card_clicked,
             get_glosses
         ])

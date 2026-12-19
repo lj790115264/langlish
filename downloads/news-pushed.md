@@ -11,3 +11,4 @@
 - 14:06 BBC — TikTok fined €1.9bn（European Commission 要求移除上瘾功能；文章日期 2026-12-17）
 - 16:08 BBC — 'Chaos phase of cyber security is here' — how one AI tool is supercharging hacking（https://www.bbc.co.uk/news/articles/cm879zv1v791o）⚠️ 17:06 另一会话重复推送同一篇
 - 14:39 BBC Future — 'A swarm of daily horrors': This AI wristband listened to my private conversations for weeks（AI 手环常驻监听隐私实验；https://www.bbc.com/future/article/20261217-an-ai-wristband-listened-to-my-private-conversations-for-weeks；文章日期 2026-12-18）
+- 15:17 newsinlevels — South Koreans and dopamine shopping（多巴胺购物/冲动消费；带 glosses 语境释义推送，悬停 3 秒看中文）

@@ -1,8 +1,0 @@
-﻿=== hwnd=73991660 elements=16
-tauri.localhost/toast.html
-tauri.localhost/toast.html - Web 内容
-Agent 推送 · 点击查看窗口
-People in Europe love 三文鱼，but we caught too many fish，so wild **salmon** is now hard to find. Fish farms help wild fish, but they bring problems: fish live in open **cages** in the sea, and 废物 and 化学药剂 go into the water. Too many fish in one cage lets sea 虱子 spread fast, and young fish can die. Farmers use strong 化学药剂. These problems stay **underwater**, so we do not see them. Some farms are better, and **labels** like ASC can help you choose, but a label does not always mean no harm. Industry groups say the fish are healthy, but 科学 groups do not agree. What do you think?
-提醒 · 点击关闭
-新学习材料已送达标注区（salmon 新闻），点击卡片查看
-=== hwnd=5440496 elements=0

@@ -279,6 +279,7 @@ const DEMO = new URLSearchParams(location.search).has("demo");
 const invoke = window.__TAURI__.core.invoke;
 let vocabSet = new Set();
 let phraseSet = new Set();       // 用户认识的短语/搭配
+let glossesMap = new Map();      // 词 → 当前语境中文释义（随每次 /push 更新，悬停浮窗用）
 let vocabPath = null;            // Rust 端记忆的词库文件路径
 let undoStack = [];              // [{kind:'word'|'phrase', word, addBack}] addBack=true 表示撤销时要加回
 let sessionAdded = new Set();    // 本次会话通过点击/添加的词（黄色下划线标记）
@@ -589,27 +590,71 @@ async function copyText(text) {
   }
 }
 
+/* ---------- 悬停语境释义（AI 随 /push 传入 glosses，悬停单词 3 秒浮出） ---------- */
+function glossFor(word, phraseKey){
+  if (phraseKey){
+    const g = glossesMap.get(phraseKey.toLowerCase());
+    if (g) return g;
+  }
+  for (const c of displayCandidates(word)) {
+    const g = glossesMap.get(c);
+    if (g) return g;
+  }
+  return null;
+}
+let glossTimer = null;
+const glossTip = $("#glossTip");
+function hideGlossTip(){ clearTimeout(glossTimer); glossTip.hidden = true; }
+$("#tokens").addEventListener("mouseover", e => {
+  const s = e.target.closest(".tok");
+  if (!s || !s.dataset.gloss) { hideGlossTip(); return; }
+  clearTimeout(glossTimer);
+  glossTimer = setTimeout(() => {
+    const r = s.getBoundingClientRect();
+    glossTip.textContent = s.dataset.gloss;
+    glossTip.hidden = false;
+    const tw = glossTip.offsetWidth, th = glossTip.offsetHeight;
+    let x = Math.min(Math.max(8, r.left), window.innerWidth - tw - 8);
+    let y = r.top - th - 8;
+    if (y < 8) y = r.bottom + 8;
+    glossTip.style.left = x + "px";
+    glossTip.style.top = y + "px";
+  }, 3000);
+});
+$("#tokens").addEventListener("mouseout", e => {
+  if (e.target.closest(".tok")) hideGlossTip();
+});
+$("#tokens").addEventListener("scroll", hideGlossTip, true);
+
 async function initCliBridge(){
-  const { listen } = window.__TAURI__.event;
-  await listen("push-text", async e => {
-    const text = String(e.payload ?? "");
-    if (!text) return;
-    setTokens(text);
-    // 拉取本批词语语境释义（AI 随 /push 传入），渲染悬停浮窗数据
-    try {
-      const g = await invoke("get_glosses");
-      glossesMap = new Map(Object.entries(g ?? {}));
-      renderTokens();
-    } catch (_) {}
-  });
-  // CLI 端标注（POST /words）后词库文件已变：先落盘本地未保存的点击，再重载，
-  // 避免陈旧内存词库在下次保存时整体覆盖掉 CLI 新增的词
-  await listen("vocab-changed", async () => {
-    try {
-      if (saveTimer) await saveNow();
-      await loadVocab();
-    } catch (_) {}
-  });
+  // 跨窗口通知走队列轮询（事件系统对多 webview 投递不可靠）
+  setInterval(pollAppEvents, 400);
+  pollAppEvents();
+}
+
+async function pollAppEvents(){
+  try {
+    const events = await invoke("drain_app_events");
+    for (const ev of events) {
+      const kind = String(ev.type ?? "");
+      if (kind === "push-text") {
+        const text = String(ev.text ?? "");
+        if (!text) continue;
+        setTokens(text);
+        // 拉取本批词语语境释义（AI 随 /push 传入），渲染悬停浮窗数据
+        try {
+          const g = await invoke("get_glosses");
+          glossesMap = new Map(Object.entries(g ?? {}));
+          renderTokens();
+        } catch (_) {}
+      } else if (kind === "vocab-changed") {
+        try {
+          if (saveTimer) await saveNow();
+          await loadVocab();
+        } catch (_) {}
+      }
+    }
+  } catch (_) { /* 窗口刚启动时 invoke 未就绪，下个周期重试 */ }
 }
 
 /* ---------- 启动 ---------- */
