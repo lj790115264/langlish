@@ -15,3 +15,7 @@ LanglishAnnotator.exe
 
 # ZCode 会话产物
 .zcode/
+
+# ECDICT 词典数据（体积大，用 tools/build-dict.py 重新生成）
+desktop/resources-raw/
+dictionary/
