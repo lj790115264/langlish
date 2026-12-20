@@ -96,8 +96,12 @@
             line-height:1.6;padding:9px 13px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.35);
             pointer-events:none;word-break:break-word}
   #glossTip[hidden]{display:none}
+  #glossTip b{color:#fff}
+  #vocabList .w span[data-vw]{cursor:help}
   .tok-zh{cursor:help;border-bottom:1px dotted #93a5b1;padding:0 1px}
   .tok-zh:hover{background:#eef2f5;border-bottom-style:solid}
+  #glossTip .pos{color:#9db0bd;font-style:italic}
+  #glossTip .muted{color:#9db0bd}
 </style>
 </head>
 <body>
@@ -413,7 +417,7 @@ function renderVocabList(){
   const phraseHits = q ? phrases.filter(p => p.includes(q)) : phrases;
   const total = wordHits.length + phraseHits.length;
   let html = wordHits.slice(0, VOCAB_RENDER_CAP).map(w =>
-    `<div class="w"><span>${escapeHtml(w)}</span><button class="x" title="删除" data-kind="word" data-x="${escapeHtml(w)}">×</button></div>`
+    `<div class="w"><span data-vw="${escapeHtml(w)}">${escapeHtml(w)}</span><button class="x" title="删除" data-kind="word" data-x="${escapeHtml(w)}">×</button></div>`
   ).join("");
   if (phraseHits.length){
     html += `<div class="w" style="color:#0ea5e9;font-weight:600">— 短语（${phraseHits.length}）—</div>`;
@@ -529,6 +533,23 @@ $("#vocabList").addEventListener("click", e => {
   const w = x.dataset.x;
   const removed = x.dataset.kind === "phrase" ? phraseSet.delete(w) : vocabSet.delete(w);
   if (removed){ undoStack.push({kind: x.dataset.kind, word: w, addBack: true}); refreshAfterVocabChange(); }
+});
+$("#vocabList").addEventListener("mouseover", e => {
+  const s = e.target.closest("[data-vw]");
+  clearTimeout(glossTimer);
+  clearTimeout(defTimer);
+  hideGlossTip();
+  if (!s) return;
+  const w = s.dataset.vw;
+  if (!vocabSet.has(w)) return;
+  startDefLookup(s, w);                             // 悬停词库词 → 英文释义
+});
+$("#vocabList").addEventListener("mouseout", e => {
+  if (e.target.closest("[data-vw]")) {
+    clearTimeout(defTimer);
+    defHoverWord = null;
+    hideGlossTip();
+  }
 });
 $("#btnImport").addEventListener("click", async () => {
   try{
@@ -658,24 +679,115 @@ const glossTip = $("#glossTip");
 function hideGlossTip(){ clearTimeout(glossTimer); glossTip.hidden = true; }
 $("#tokens").addEventListener("mouseover", e => {
   const s = e.target.closest(".tok, .tok-zh");
-  if (!s || !s.dataset.gloss) { hideGlossTip(); return; }
   clearTimeout(glossTimer);
-  glossTimer = setTimeout(() => {
-    const r = s.getBoundingClientRect();
-    glossTip.textContent = s.dataset.gloss;
-    glossTip.hidden = false;
-    const tw = glossTip.offsetWidth, th = glossTip.offsetHeight;
-    let x = Math.min(Math.max(8, r.left), window.innerWidth - tw - 8);
-    let y = r.top - th - 8;
-    if (y < 8) y = r.bottom + 8;
-    glossTip.style.left = x + "px";
-    glossTip.style.top = y + "px";
-  }, hoverMs);
+  clearTimeout(defTimer);
+  defHoverWord = null;
+  hideGlossTip();
+  if (!s) return;
+  if (s.dataset.gloss) {                            // AI 语境释义（中文）
+    glossTimer = setTimeout(() => {
+      const r = s.getBoundingClientRect();
+      glossTip.textContent = s.dataset.gloss;
+      glossTip.hidden = false;
+      positionTipRect(r);
+    }, hoverMs);
+    return;
+  }
+  if (!s.classList.contains("known")) return;       // 生词无英文释义
+  const w = s.dataset.w;
+  startDefLookup(s, w);                             // 词库词 → 英文释义
 });
 $("#tokens").addEventListener("mouseout", e => {
-  if (e.target.closest(".tok, .tok-zh")) hideGlossTip();
+  if (e.target.closest(".tok, .tok-zh")) {
+    clearTimeout(glossTimer);
+    clearTimeout(defTimer);
+    defHoverWord = null;
+    hideGlossTip();
+  }
 });
 $("#tokens").addEventListener("scroll", hideGlossTip, true);
+
+/* ---------- 英文释义（词库词悬停查 dictionaryapi.dev，双层缓存） ---------- */
+const defCache = new Map();        // 小写词 → {phonetic, defs:[{pos,def}]} 或 null(查无)
+let defTimer = null;
+let defHoverWord = null;
+
+function loadDefCache(){
+  try {
+    const raw = localStorage.getItem("defCache");
+    if (raw) for (const [k, v] of Object.entries(JSON.parse(raw))) defCache.set(k, v);
+  } catch (_) {}
+}
+function saveDefCache(){
+  try {
+    if (defCache.size > 400) {                      // 上限 400 条，超出保留最近的
+      const entries = [...defCache].slice(-400);
+      defCache.clear();
+      for (const [k, v] of entries) defCache.set(k, v);
+    }
+    localStorage.setItem("defCache", JSON.stringify(Object.fromEntries(defCache)));
+  } catch (_) {}
+}
+async function fetchDefinition(word){
+  const key = normalizeWord(word);
+  if (defCache.has(key)) return defCache.get(key);
+  try {
+    const r = await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(key));
+    if (!r.ok) { defCache.set(key, null); saveDefCache(); return null; }
+    const data = await r.json();
+    const e0 = data[0] || {};
+    const entry = {
+      phonetic: e0.phonetic || ((e0.phonetics || []).find(x => x.text) || {}).text || "",
+      defs: []
+    };
+    for (const m of e0.meanings || []) {
+      for (const d of (m.definitions || []).slice(0, 2)) {
+        entry.defs.push({ pos: m.partOfSpeech || "", def: d.definition || "", ex: d.example || "" });
+      }
+    }
+    defCache.set(key, entry);
+    saveDefCache();
+    return entry;
+  } catch (_) { return null; }                     // 离线/接口异常：不缓存失败结果
+}
+function defTipHtml(word, entry){
+  let out = "<b>" + escapeHtml(word) + "</b>";
+  if (entry.phonetic) out += " <span class=\"muted\">" + escapeHtml(entry.phonetic) + "</span>";
+  for (const d of entry.defs.slice(0, 3)) {
+    out += "<div style=\"margin-top:5px\"><span class=\"pos\">" + escapeHtml(d.pos) + "</span> " + escapeHtml(d.def) + "</div>";
+    if (d.ex) out += "<div style=\"color:#b9c6cf;font-size:12px;margin-top:2px\">e.g. " + escapeHtml(d.ex) + "</div>";
+  }
+  if (!entry.defs.length) out += "<div class=\"muted\">（无释义数据）</div>";
+  return out;
+}
+function positionTipRect(r){
+  glossTip.hidden = false;
+  const tw = glossTip.offsetWidth, th = glossTip.offsetHeight;
+  let x = Math.min(Math.max(8, r.left), window.innerWidth - tw - 8);
+  let y = r.top - th - 8;
+  if (y < 8) y = r.bottom + 8;
+  glossTip.style.left = x + "px";
+  glossTip.style.top = y + "px";
+}
+// 词库词的英文释义：defTimer 到点后查询并在悬停位置浮出
+function startDefLookup(el, word){
+  defHoverWord = word;
+  clearTimeout(defTimer);
+  defTimer = setTimeout(async () => {
+    if (defHoverWord !== word) return;
+    const r = el.getBoundingClientRect();
+    glossTip.innerHTML = "<b>" + escapeHtml(word) + "</b> <span class=\"muted\">查询中…</span>";
+    positionTipRect(r);
+    const entry = await fetchDefinition(word);
+    if (defHoverWord !== word) return;             // 已移开，放弃过期结果
+    if (!entry) {
+      glossTip.innerHTML = "未查到「" + escapeHtml(word) + "」的英文释义（离线或生僻词）";
+    } else {
+      glossTip.innerHTML = defTipHtml(word, entry);
+    }
+    positionTipRect(el.getBoundingClientRect());
+  }, 600);                                          // 词典查询响应要快，固定 0.6 秒
+}
 
 async function initCliBridge(){
   // 跨窗口通知走队列轮询（事件系统对多 webview 投递不可靠）
@@ -735,6 +847,7 @@ function initSettings(){
 
 (async function init(){
   loadSettings();
+  loadDefCache();
   initSettings();
   if (DEMO){
     $("#demoBanner").hidden = false;
