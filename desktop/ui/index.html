@@ -778,12 +778,38 @@ function startDefLookup(el, word){
     const r = el.getBoundingClientRect();
     glossTip.innerHTML = "<b>" + escapeHtml(word) + "</b> <span class=\"muted\">查询中…</span>";
     positionTipRect(r);
-    const entry = await fetchDefinition(word);
-    if (defHoverWord !== word) return;             // 已移开，放弃过期结果
-    if (!entry) {
-      glossTip.innerHTML = "未查到「" + escapeHtml(word) + "」的英文释义（离线或生僻词）";
+    // 1) 离线 ECDICT：中文翻译 + 英文释义 + 词形变化
+    let entry = null;
+    try { entry = await invoke("lookup_word", { word }); } catch (_) {}
+    if (entry && entry.loading) {                      // 词典后台加载中，稍候重试一次
+      await new Promise(res => setTimeout(res, 1500));
+      try { entry = await invoke("lookup_word", { word }); } catch (_) {}
+    }
+    if (defHoverWord !== word) return;
+    if (entry && entry.found) {
+      let html = "<b>" + escapeHtml(word) + "</b>";
+      if (entry.phonetic) html += " <span class=\"muted\">" + escapeHtml(entry.phonetic) + "</span>";
+      if (entry.translation) html += "<div style=\"margin-top:5px\">" + escapeHtml(entry.translation) + "</div>";
+      if (entry.definition) {
+        for (const s of String(entry.definition).split(" / ").slice(0, 3)) {
+          html += "<div style=\"margin-top:4px;color:#c9d3da\">" + escapeHtml(s) + "</div>";
+        }
+      }
+      if (entry.exchange) {
+        const parts = String(entry.exchange).split("/").map(x => x.trim()).filter(Boolean);
+        if (parts.length) html += "<div style=\"margin-top:5px;color:#84939f;font-size:12px\">词形：" + escapeHtml(parts.join(" · ")) + "</div>";
+      }
+      glossTip.innerHTML = html;
+      positionTipRect(el.getBoundingClientRect());
+      return;
+    }
+    // 2) 在线英英回退（dictionaryapi.dev，需联网）
+    const d = await fetchDefinition(word);
+    if (defHoverWord !== word) return;
+    if (!d) {
+      glossTip.innerHTML = "未查到「" + escapeHtml(word) + "」的释义（离线或生僻词）";
     } else {
-      glossTip.innerHTML = defTipHtml(word, entry);
+      glossTip.innerHTML = defTipHtml(word, d);
     }
     positionTipRect(el.getBoundingClientRect());
   }, 600);                                          // 词典查询响应要快，固定 0.6 秒

@@ -346,11 +346,17 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
         None => Vec::new(),
     };
     let (code, reason, body_json) = match (method.as_str(), path.as_str()) {
-        ("GET", "/ping") => (
-            200,
-            "OK",
-            "{\"ok\":true,\"service\":\"langlish-cli\"}".to_string(),
-        ),
+        ("GET", "/ping") => {
+            (
+                200,
+                "OK",
+                format!(
+                    "{{\"ok\":true,\"service\":\"langlish-cli\",\"dict_ready\":{},\"dict_entries\":{}}}",
+                    dict::is_ready(),
+                    dict::entry_count()
+                ),
+            )
+        }
         ("POST", "/push") => {
             let decoded = decode_body(&body_bytes);
             if decoded.is_empty() {
@@ -700,6 +706,29 @@ fn drain_app_events(state: tauri::State<AppEvents>) -> Result<Vec<serde_json::Va
     Ok(q.drain(..).collect())
 }
 
+// 词语查询：离线 ECDICT（中英双语）优先，未命中/未加载时返回 not-found（前端走在线回退）
+#[tauri::command]
+fn lookup_word(word: String) -> Result<serde_json::Value, String> {
+    let key = word.trim().to_lowercase();
+    if key.is_empty() {
+        return Ok(serde_json::json!({"found": false}));
+    }
+    if dict::is_loading() {
+        // 词典仍在后台加载（首次启动 ~2 秒），前端会自动重试
+        return Ok(serde_json::json!({"found": false, "loading": true}));
+    }
+    match dict::get(&key) {
+        Some(e) => Ok(serde_json::json!({
+            "found": true,
+            "phonetic": e.phonetic,
+            "translation": e.translation,
+            "definition": e.definition,
+            "exchange": e.exchange,
+        })),
+        None => Ok(serde_json::json!({"found": false})),
+    }
+}
+
 // 前端推送落地后拉取当前批次的词语语境释义（悬停浮窗数据源）
 #[tauri::command]
 fn get_glosses(state: tauri::State<Glosses>) -> Result<serde_json::Value, String> {
@@ -795,6 +824,8 @@ fn export_vocab_file(app: tauri::AppHandle, doc: VocabDoc) -> Result<Option<Stri
     fs::write(&pb, content).map_err(|e| format!("写入失败: {e}"))?;
     Ok(Some(pb.to_string_lossy().to_string()))
 }
+
+mod dict;
 
 fn main() {
     tauri::Builder::default()
@@ -896,6 +927,8 @@ fn main() {
                 let _ = w.set_ignore_cursor_events(true); // 空透明区不挡桌面点击
             }
             start_cli_server(app.handle().clone());
+            // 后台加载离线词典（ECDICT 精简版，首次查询前就绪即可）
+            dict::start_loading();
             // 全局热键：注册失败（如被占用）不阻断启动，仅在终端提示
             {
                 use tauri_plugin_global_shortcut::GlobalShortcutExt;
@@ -928,7 +961,8 @@ fn main() {
             drain_toasts,
             drain_app_events,
             toast_card_clicked,
-            get_glosses
+            get_glosses,
+            lookup_word
         ])
         .run(tauri::generate_context!())
         .expect("error while running langlish annotator");
