@@ -422,7 +422,7 @@ function renderVocabList(){
   if (phraseHits.length){
     html += `<div class="w" style="color:#0ea5e9;font-weight:600">— 短语（${phraseHits.length}）—</div>`;
     html += phraseHits.slice(0, Math.max(0, VOCAB_RENDER_CAP - wordHits.length)).map(p =>
-      `<div class="w"><span style="font-style:italic">${escapeHtml(p)}</span><button class="x" title="删除短语" data-kind="phrase" data-x="${escapeHtml(p)}">×</button></div>`
+      `<div class="w"><span style="font-style:italic" data-vw="${escapeHtml(p)}">${escapeHtml(p)}</span><button class="x" title="删除短语" data-kind="phrase" data-x="${escapeHtml(p)}">×</button></div>`
     ).join("");
   }
   if (total > VOCAB_RENDER_CAP) html += `<div class="w" style="color:#9ca3af">… 共 ${total} 条，请继续输入以过滤</div>`;
@@ -541,8 +541,8 @@ $("#vocabList").addEventListener("mouseover", e => {
   hideGlossTip();
   if (!s) return;
   const w = s.dataset.vw;
-  if (!vocabSet.has(w)) return;
-  startDefLookup(s, w);                             // 悬停词库词 → 英文释义
+  if (!vocabSet.has(w) && !phraseSet.has(w)) return;
+  startDefLookup(s, w);                             // 悬停词库词/短语 → 英文释义
 });
 $("#vocabList").addEventListener("mouseout", e => {
   if (e.target.closest("[data-vw]")) {
@@ -694,7 +694,7 @@ $("#tokens").addEventListener("mouseover", e => {
     return;
   }
   if (!s.classList.contains("known")) return;       // 生词无英文释义
-  const w = s.dataset.w;
+  const w = s.dataset.p || s.dataset.w;             // 短语命中 → 整串查询（含在线回退）
   startDefLookup(s, w);                             // 词库词 → 英文释义
 });
 $("#tokens").addEventListener("mouseout", e => {
