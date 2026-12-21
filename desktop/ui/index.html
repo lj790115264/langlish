@@ -611,6 +611,9 @@ function wrapGlossInRaw(text){
 const glossTip = $("#glossTip");
 let tipSeq = 0;                      // 右键翻译的序号（丢弃过期异步结果）
 function hideGlossTip(){ glossTip.hidden = true; }
+// 翻译浮窗关闭：左键点击任意处 / Esc（右键新翻译会替换内容）
+document.addEventListener("click", () => hideGlossTip());
+document.addEventListener("keydown", e => { if (e.key === "Escape") hideGlossTip(); });
 
 $("#tokens").addEventListener("contextmenu", e => {
   const sel = String(window.getSelection() || "").trim();
