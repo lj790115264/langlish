@@ -104,7 +104,7 @@
 <main>
   <section class="card" id="annoCard">
     <div id="pasteZone">把 AI 回复（或任意文本）<b>粘贴</b>到这里<br>
-      英文单词会变成可点击 · 绿色 = 认识 · 左键点击 = 标注 / 取消 · 右键单词 = 复制 · 悬停 3 秒 = 语境释义 · Ctrl+Z 撤销</div>
+      英文单词会变成可点击 · 绿色 = 认识 · 左键点击 = 标注 / 取消 · 右键单词 / 选中短语 = 翻译 · Ctrl+Z 撤销</div>
     <div id="tokens" hidden></div>
     <div id="annoBar">
       <button id="btnClear">清空文本</button>
@@ -480,13 +480,6 @@ $("#tokens").addEventListener("click", e => {
   if (s.dataset.p) togglePhrase(s.dataset.p);   // 命中短语的词 → 整个短语切换
   else toggleWord(s.dataset.w);
 });
-$("#tokens").addEventListener("contextmenu", e => {
-  const s = e.target.closest(".tok");
-  if (!s) return;
-  e.preventDefault();                            // 右键单词 = 复制该单词（不弹浏览器菜单）
-  const w = s.dataset.w;
-  copyText(w).then(ok => toast(ok ? `已复制 ${w}` : "复制失败", 1200));
-});
 $("#btnClear").addEventListener("click", () => { TOKENS = []; sessionAdded = new Set(); sessionAddedPhrases = new Set(); renderTokens(); });
 $("#btnUndo").addEventListener("click", undo);
 $("#btnPick").addEventListener("click", async () => {
@@ -582,27 +575,7 @@ function initExitFlow(){
   document.addEventListener("keydown", e => { if (e.key === "Escape" && !modal.hidden) modal.hidden = true; });
 }
 
-/* ---------- CLI 接口（Rust :8735 → push 事件 → 标注区；提醒走桌面右下角独立小窗） ---------- */
-async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch (_) {
-    // 剪贴板 API 不可用时降级为隐藏文本框方案
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    let ok = false;
-    try { ok = document.execCommand("copy"); } catch (_) {}
-    ta.remove();
-    return ok;
-  }
-}
-
-/* ---------- 悬停语境释义（AI 随 /push 传入 glosses，悬停单词 3 秒浮出） ---------- */
+/* ---------- 悬停语境释义（AI 随 /push 传入 glosses，右键单词浮出） ---------- */
 function glossFor(word, phraseKey){
   if (phraseKey){
     const g = glossesMap.get(phraseKey.toLowerCase());
@@ -781,28 +754,49 @@ function translatePhrase(el, e){
   });
 }
 
-// 右键选中的短语/句子 → 逐词释义列表（ECDICT，去重保序，上限 14 词）
+// 右键选中的短语/句子 → 整串短语翻译优先（ECDICT 短语词条），未收录再逐词释义
 function translateSelection(text, e){
   const seq = ++tipSeq;
-  glossTip.innerHTML = "<b>逐词翻译</b> <span class=\"muted\">查询中…</span>";
-  positionTipRect({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY });
-  invoke("translate_text", { text }).then(res => {
+  const cursor = { left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY };
+  glossTip.innerHTML = "<b>" + escapeHtml(text) + "</b> <span class=\"muted\">查询中…</span>";
+  positionTipRect(cursor);
+  // 1) 整串作为短语查询（多词词条如 look forward to）
+  invoke("lookup_word", { word: text }).then(entry => {
     if (seq !== tipSeq) return;
-    const items = (res && res.items) || [];
-    let html = "<b>逐词翻译</b>";
-    let any = false;
-    for (const it of items.slice(0, 14)) {
-      if (!it.found) {
-        html += "<div style=\"margin-top:4px\"><b>" + escapeHtml(it.word) + "</b> <span class=\"muted\">未收录</span></div>";
-      } else {
-        any = true;
-        html += "<div style=\"margin-top:4px\"><b>" + escapeHtml(it.word) + "</b> " + escapeHtml(it.translation) + "</div>";
+    if (entry && entry.found) {
+      let html = "<b>" + escapeHtml(text) + "</b>";
+      if (entry.phonetic) html += " <span class=\"muted\">" + escapeHtml(entry.phonetic) + "</span>";
+      html += "<div style=\"margin-top:5px\">" + escapeHtml(entry.translation) + "</div>";
+      if (entry.definition) {
+        for (const s of String(entry.definition).split(" / ").slice(0, 2)) {
+          html += "<div style=\"margin-top:4px;color:#c9d3da\">" + escapeHtml(s) + "</div>";
+        }
       }
+      glossTip.innerHTML = html;
+      positionTipRect(cursor);
+      return;
     }
-    glossTip.innerHTML = html || "<b>未选中英文词</b>";
-    positionTipRect({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY });
+    // 2) 未收录 → 逐词释义列表（去重保序，上限 14 词）
+    invoke("translate_text", { text }).then(res => {
+      if (seq !== tipSeq) return;
+      const items = (res && res.items) || [];
+      let html = "<b>逐词翻译</b>";
+      let any = false;
+      for (const it of items.slice(0, 14)) {
+        if (!it.found) {
+          html += "<div style=\"margin-top:4px\"><b>" + escapeHtml(it.word) + "</b> <span class=\"muted\">未收录</span></div>";
+        } else {
+          any = true;
+          html += "<div style=\"margin-top:4px\"><b>" + escapeHtml(it.word) + "</b> " + escapeHtml(it.translation) + "</div>";
+        }
+      }
+      glossTip.innerHTML = html || "<b>未选中英文词</b>";
+      positionTipRect(cursor);
+    }).catch(() => {
+      if (seq === tipSeq) { glossTip.innerHTML = "查询失败"; positionTipRect(cursor); }
+    });
   }).catch(() => {
-    if (seq === tipSeq) { glossTip.innerHTML = "查询失败"; positionTipRect({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY }); }
+    if (seq === tipSeq) { glossTip.innerHTML = "查询失败"; positionTipRect(cursor); }
   });
 }
 
