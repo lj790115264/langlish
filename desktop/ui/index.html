@@ -72,18 +72,6 @@
   .exit-card{background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(56,72,84,.28);
              padding:26px 30px 22px;width:min(360px,88vw);text-align:center}
   .exit-card h3{margin:0 0 8px;font-size:16px;color:#33414d}
-  .settings-card{background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(56,72,84,.28);padding:22px 26px;width:min(340px,88vw)}
-  .settings-card h3{margin:0 0 16px;font-size:15px;color:#33414d}
-  .setting-row{display:flex;align-items:center;gap:10px;margin-bottom:16px}
-  .setting-row label{font-size:13px;color:#55606a;flex:1}
-  .setting-row input[type=number]{width:76px;border:1px solid #d6dde2;border-radius:6px;padding:6px 8px;font-size:13px;text-align:right}
-  .setting-row .unit{font-size:12.5px;color:#84939f}
-  .settings-actions{display:flex;gap:10px;margin-top:4px}
-  .settings-actions button{flex:1;border-radius:8px;padding:8px 0;font-size:13px;border:none;cursor:pointer}
-  #settingsSave{background:#93a5b1;color:#fff}
-  #settingsSave:hover{background:#8498a6}
-  #settingsClose{background:#fff;color:#66717c;border:1px solid #d6dde2}
-  #settingsClose:hover{background:#f2f5f7}
   .exit-card p{margin:0 0 18px;font-size:13px;color:#7c8894;line-height:1.7}
   .exit-card p b{color:#5c6d7a}
   .exit-actions{display:flex;gap:10px}
@@ -111,7 +99,6 @@
   <button id="btnPick">选择词库文件…</button>
   <button id="btnUndo" disabled>撤销</button>
   <span id="saveStatus"></span>
-  <button id="btnSettings" title="悬停释义延迟等设置">设置</button>
 </header>
 <div id="demoBanner" hidden>演示模式（?demo=1）：使用内存词库，不读写磁盘文件。</div>
 <main>
@@ -145,20 +132,6 @@
     <div class="exit-actions">
       <button id="exitHide">隐藏到后台</button>
       <button id="exitQuit">直接退出</button>
-    </div>
-  </div>
-</div>
-<div id="settingsModal" hidden>
-  <div class="settings-card">
-    <h3>设置</h3>
-    <div class="setting-row">
-      <label for="hoverSec">悬停释义延迟</label>
-      <input type="number" id="hoverSec" min="0.5" max="10" step="0.5" value="2">
-      <span class="unit">秒</span>
-    </div>
-    <div class="settings-actions">
-      <button id="settingsSave">保存</button>
-      <button id="settingsClose">关闭</button>
     </div>
   </div>
 </div>
@@ -534,22 +507,11 @@ $("#vocabList").addEventListener("click", e => {
   const removed = x.dataset.kind === "phrase" ? phraseSet.delete(w) : vocabSet.delete(w);
   if (removed){ undoStack.push({kind: x.dataset.kind, word: w, addBack: true}); refreshAfterVocabChange(); }
 });
-$("#vocabList").addEventListener("mouseover", e => {
+$("#vocabList").addEventListener("contextmenu", e => {
   const s = e.target.closest("[data-vw]");
-  clearTimeout(glossTimer);
-  clearTimeout(defTimer);
-  hideGlossTip();
-  if (!s) return;
-  const w = s.dataset.vw;
-  if (!vocabSet.has(w) && !phraseSet.has(w)) return;
-  startDefLookup(s, w);                             // 悬停词库词/短语 → 英文释义
-});
-$("#vocabList").addEventListener("mouseout", e => {
-  if (e.target.closest("[data-vw]")) {
-    clearTimeout(defTimer);
-    defHoverWord = null;
-    hideGlossTip();
-  }
+  if (!s) return;                                   // × 按钮/空白 → 系统菜单
+  e.preventDefault();
+  translateWord(s, e);                              // 右键词库词 → 翻译
 });
 $("#btnImport").addEventListener("click", async () => {
   try{
@@ -673,44 +635,22 @@ function wrapGlossInRaw(text){
   }
   return out;
 }
-let glossTimer = null;
-let hoverMs = 2000;                  // 悬停释义延迟（设置页可调 0.5~10 秒，localStorage 持久化）
 const glossTip = $("#glossTip");
-function hideGlossTip(){ clearTimeout(glossTimer); glossTip.hidden = true; }
-$("#tokens").addEventListener("mouseover", e => {
-  const s = e.target.closest(".tok, .tok-zh");
-  clearTimeout(glossTimer);
-  clearTimeout(defTimer);
-  defHoverWord = null;
-  hideGlossTip();
-  if (!s) return;
-  if (s.dataset.gloss) {                            // AI 语境释义（中文）
-    glossTimer = setTimeout(() => {
-      const r = s.getBoundingClientRect();
-      glossTip.textContent = s.dataset.gloss;
-      glossTip.hidden = false;
-      positionTipRect(r);
-    }, hoverMs);
-    return;
-  }
-  if (!s.classList.contains("known")) return;       // 生词无英文释义
-  const w = s.dataset.p || s.dataset.w;             // 短语命中 → 整串查询（含在线回退）
-  startDefLookup(s, w);                             // 词库词 → 英文释义
-});
-$("#tokens").addEventListener("mouseout", e => {
-  if (e.target.closest(".tok, .tok-zh")) {
-    clearTimeout(glossTimer);
-    clearTimeout(defTimer);
-    defHoverWord = null;
-    hideGlossTip();
-  }
-});
-$("#tokens").addEventListener("scroll", hideGlossTip, true);
+let tipSeq = 0;                      // 右键翻译的序号（丢弃过期异步结果）
+function hideGlossTip(){ glossTip.hidden = true; }
 
-/* ---------- 英文释义（词库词悬停查 dictionaryapi.dev，双层缓存） ---------- */
+$("#tokens").addEventListener("contextmenu", e => {
+  const sel = String(window.getSelection() || "").trim();
+  const s = e.target.closest(".tok, .tok-zh");
+  if (!s && !sel) return;                            // 非词元且无选区 → 系统菜单
+  e.preventDefault();
+  if (sel) { translateSelection(sel, e); return; }   // 选中短语/句子 → 逐词翻译
+  if (s.dataset.p) { translatePhrase(s, e); return; } // 短语命中 → 整串翻译
+  translateWord(s, e);                               // 单词 → 语境释义 + 词典
+});
+
+/* ---------- 翻译（右键单词/短语/选区 → 语境释义 + 离线词典 + 在线英英回退） ---------- */
 const defCache = new Map();        // 小写词 → {phonetic, defs:[{pos,def}]} 或 null(查无)
-let defTimer = null;
-let defHoverWord = null;
 
 function loadDefCache(){
   try {
@@ -770,29 +710,23 @@ function positionTipRect(r){
   glossTip.style.top = y + "px";
 }
 // 词库词的英文释义：defTimer 到点后查询并在悬停位置浮出
-function startDefLookup(el, word){
-  defHoverWord = word;
-  clearTimeout(defTimer);
-  defTimer = setTimeout(async () => {
-    if (defHoverWord !== word) return;
-    const r = el.getBoundingClientRect();
-    glossTip.innerHTML = "<b>" + escapeHtml(word) + "</b> <span class=\"muted\">查询中…</span>";
-    positionTipRect(r);
-    // 1) 离线 ECDICT：中文翻译 + 英文释义 + 词形变化
-    let entry = null;
-    try { entry = await invoke("lookup_word", { word }); } catch (_) {}
-    if (entry && entry.loading) {                      // 词典后台加载中，稍候重试一次
-      await new Promise(res => setTimeout(res, 1500));
-      try { entry = await invoke("lookup_word", { word }); } catch (_) {}
-    }
-    if (defHoverWord !== word) return;
+// 右键单词 → 翻译卡：AI 语境释义 + 离线中英词典 + 在线英英回退
+function translateWord(el, e){
+  const word = el.dataset.w || "";
+  const ctx = el.dataset.gloss || "";                // AI 语境释义（随推送传入）
+  const seq = ++tipSeq;
+  glossTip.innerHTML = "<b>" + escapeHtml(word) + "</b> <span class=\"muted\">查询中…</span>";
+  positionTipRect(el.getBoundingClientRect());
+  invoke("lookup_word", { word }).then(entry => {
+    if (seq !== tipSeq) return;
+    let html = "<b>" + escapeHtml(word) + "</b>";
     if (entry && entry.found) {
-      let html = "<b>" + escapeHtml(word) + "</b>";
       if (entry.phonetic) html += " <span class=\"muted\">" + escapeHtml(entry.phonetic) + "</span>";
+      if (ctx) html += "<div style=\"margin-top:5px;color:#eef2f5\">语境：" + escapeHtml(ctx) + "</div>";
       if (entry.translation) html += "<div style=\"margin-top:5px\">" + escapeHtml(entry.translation) + "</div>";
       if (entry.definition) {
-        for (const s of String(entry.definition).split(" / ").slice(0, 3)) {
-          html += "<div style=\"margin-top:4px;color:#c9d3da\">" + escapeHtml(s) + "</div>";
+        for (const s2 of String(entry.definition).split(" / ").slice(0, 3)) {
+          html += "<div style=\"margin-top:4px;color:#c9d3da\">" + escapeHtml(s2) + "</div>";
         }
       }
       if (entry.exchange) {
@@ -803,16 +737,73 @@ function startDefLookup(el, word){
       positionTipRect(el.getBoundingClientRect());
       return;
     }
-    // 2) 在线英英回退（dictionaryapi.dev，需联网）
-    const d = await fetchDefinition(word);
-    if (defHoverWord !== word) return;
-    if (!d) {
-      glossTip.innerHTML = "未查到「" + escapeHtml(word) + "」的释义（离线或生僻词）";
-    } else {
-      glossTip.innerHTML = defTipHtml(word, d);
-    }
+    // 离线词典未收录 → 在线英英回退（dictionaryapi.dev，需联网）
+    fetchDefinition(word).then(d => {
+      if (seq !== tipSeq) return;
+      glossTip.innerHTML = d ? defTipHtml(word, d) : "未查到「" + escapeHtml(word) + "」的释义";
+      positionTipRect(el.getBoundingClientRect());
+    }).catch(() => {
+      if (seq === tipSeq) { glossTip.innerHTML = "查询失败（离线或接口异常）"; positionTipRect(el.getBoundingClientRect()); }
+    });
+  }).catch(() => {
+    if (seq !== tipSeq) return;
+    glossTip.innerHTML = "查询失败（离线或词库未加载）";
     positionTipRect(el.getBoundingClientRect());
-  }, 600);                                          // 词典查询响应要快，固定 0.6 秒
+  });
+}
+
+// 右键短语词元 → 整串短语翻译（ECDICT 短语词条 + AI 短语义）
+function translatePhrase(el, e){
+  const pk = el.dataset.p || "";
+  const ctx = glossesMap.get(pk.toLowerCase()) || "";
+  const seq = ++tipSeq;
+  glossTip.innerHTML = "<b>" + escapeHtml(pk) + "</b> <span class=\"muted\">查询中…</span>";
+  positionTipRect(el.getBoundingClientRect());
+  invoke("lookup_word", { word: pk }).then(entry => {
+    if (seq !== tipSeq) return;
+    let html = "<b>" + escapeHtml(pk) + "</b>";
+    if (entry && entry.found) {
+      if (entry.phonetic) html += " <span class=\"muted\">" + escapeHtml(entry.phonetic) + "</span>";
+      html += "<div style=\"margin-top:5px\">" + escapeHtml(entry.translation) + "</div>";
+      if (entry.definition) {
+        for (const s2 of String(entry.definition).split(" / ").slice(0, 2)) {
+          html += "<div style=\"margin-top:4px;color:#c9d3da\">" + escapeHtml(s2) + "</div>";
+        }
+      }
+    } else {
+      html += "<div style=\"margin-top:4px;color:#c9d3da\">离线词典未收录该短语</div>";
+    }
+    if (ctx) html += "<div style=\"margin-top:6px;color:#eef2f5\">语境：" + escapeHtml(ctx) + "</div>";
+    glossTip.innerHTML = html;
+    positionTipRect(el.getBoundingClientRect());
+  }).catch(() => {
+    if (seq === tipSeq) { glossTip.innerHTML = "查询失败"; positionTipRect(el.getBoundingClientRect()); }
+  });
+}
+
+// 右键选中的短语/句子 → 逐词释义列表（ECDICT，去重保序，上限 14 词）
+function translateSelection(text, e){
+  const seq = ++tipSeq;
+  glossTip.innerHTML = "<b>逐词翻译</b> <span class=\"muted\">查询中…</span>";
+  positionTipRect({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY });
+  invoke("translate_text", { text }).then(res => {
+    if (seq !== tipSeq) return;
+    const items = (res && res.items) || [];
+    let html = "<b>逐词翻译</b>";
+    let any = false;
+    for (const it of items.slice(0, 14)) {
+      if (!it.found) {
+        html += "<div style=\"margin-top:4px\"><b>" + escapeHtml(it.word) + "</b> <span class=\"muted\">未收录</span></div>";
+      } else {
+        any = true;
+        html += "<div style=\"margin-top:4px\"><b>" + escapeHtml(it.word) + "</b> " + escapeHtml(it.translation) + "</div>";
+      }
+    }
+    glossTip.innerHTML = html || "<b>未选中英文词</b>";
+    positionTipRect({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY });
+  }).catch(() => {
+    if (seq === tipSeq) { glossTip.innerHTML = "查询失败"; positionTipRect({ left: e.clientX, top: e.clientY, right: e.clientX, bottom: e.clientY }); }
+  });
 }
 
 async function initCliBridge(){
@@ -847,34 +838,8 @@ async function pollAppEvents(){
 }
 
 /* ---------- 启动 ---------- */
-/* ---------- 设置（右上角按钮，localStorage 持久化） ---------- */
-function loadSettings(){
-  try {
-    const s = JSON.parse(localStorage.getItem("langlishSettings") ?? "{}");
-    if (Number.isFinite(s.hoverMs) && s.hoverMs >= 500 && s.hoverMs <= 10000) hoverMs = s.hoverMs;
-  } catch (_) {}
-}
-function initSettings(){
-  $("#btnSettings").addEventListener("click", () => {
-    $("#hoverSec").value = String(hoverMs / 1000);
-    $("#settingsModal").hidden = false;
-  });
-  $("#settingsSave").addEventListener("click", () => {
-    const sec = parseFloat($("#hoverSec").value);
-    if (!(sec >= 0.5 && sec <= 10)) { toast("延迟需在 0.5 ~ 10 秒之间", 2000); return; }
-    hoverMs = Math.round(sec * 1000);
-    try { localStorage.setItem("langlishSettings", JSON.stringify({ hoverMs })); } catch (_) {}
-    $("#settingsModal").hidden = true;
-    toast(`已保存：悬停 ${hoverMs / 1000} 秒后显示释义`, 1800);
-  });
-  $("#settingsClose").addEventListener("click", () => { $("#settingsModal").hidden = true; });
-  $("#settingsModal").addEventListener("click", e => { if (e.target.id === "settingsModal") $("#settingsModal").hidden = true; });
-}
-
 (async function init(){
-  loadSettings();
   loadDefCache();
-  initSettings();
   if (DEMO){
     $("#demoBanner").hidden = false;
     vocabSet = new Set(DEMO_WORDS);

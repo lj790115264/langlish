@@ -305,6 +305,61 @@ fn toast_card_clicked(state: tauri::State<PendingToasts>) -> Result<(), String> 
     Ok(())
 }
 
+#[derive(Serialize)]
+struct TranslateItem {
+    word: String,
+    found: bool,
+    phonetic: String,
+    translation: String,
+    definition: String,
+}
+
+// 逐词查询：文本中的英文词 → ECDICT 中文释义（去重保序，上限 24 词）
+fn translate_items(text: &str) -> Vec<TranslateItem> {
+    let lower = text.to_lowercase();
+    let mut cur = String::new();
+    let mut tokens: Vec<String> = Vec::new();
+    for ch in lower.chars() {
+        if ch.is_ascii_alphabetic() || ch == '\'' || ch == '-' {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    for t in tokens.into_iter().take(24) {
+        if !seen.insert(t.clone()) {
+            continue;
+        }
+        match dict::get(t.as_str()) {
+            Some(e) => items.push(TranslateItem {
+                word: t,
+                found: true,
+                phonetic: e.phonetic.clone(),
+                translation: e.translation.clone(),
+                definition: e.definition.clone(),
+            }),
+            None => items.push(TranslateItem {
+                word: t,
+                found: false,
+                phonetic: String::new(),
+                translation: String::new(),
+                definition: String::new(),
+            }),
+        }
+    }
+    items
+}
+
+#[tauri::command]
+fn translate_text(text: String) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "items": translate_items(&text) }))
+}
+
 fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
     use std::io::{Read, Write};
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
@@ -465,6 +520,22 @@ fn handle_cli_client(app: &tauri::AppHandle, mut stream: std::net::TcpStream) {
                 } else {
                     (200, "OK", "{\"ok\":true,\"action\":\"notified\"}".to_string())
                 }
+            }
+        }
+        ("POST", "/translate") => {
+            let text = decode_body(&body_bytes);
+            if text.is_empty() {
+                (400, "Bad Request", "{\"ok\":false,\"error\":\"empty body\"}".to_string())
+            } else {
+                (
+                    200,
+                    "OK",
+                    serde_json::to_string(&serde_json::json!({
+                        "ok": true,
+                        "items": translate_items(&text)
+                    }))
+                    .unwrap_or_default(),
+                )
             }
         }
         ("GET", "/vocab") => {
@@ -962,7 +1033,8 @@ fn main() {
             drain_app_events,
             toast_card_clicked,
             get_glosses,
-            lookup_word
+            lookup_word,
+            translate_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running langlish annotator");
